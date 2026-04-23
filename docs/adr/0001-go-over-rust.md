@@ -16,7 +16,7 @@ Go with the `net/http` standard library (Go 1.22+ ServeMux). No web framework.
 **What we get:**
 - Fast compile, fast test, fast CI. A semester-long project sees this benefit daily.
 - Excellent standard-library crypto. `crypto/ed25519`, `crypto/rand`, `crypto/hkdf` (Go 1.24+), and the `golang.org/x/crypto` suite cover everything we need without third-party risk.
-- Go 1.22's `ServeMux` supports method-scoped patterns (`"GET /health"`), which removes the last reason we would have reached for Gin or Echo. Our server is a handful of routes; a framework would be weight without benefit, and every web-framework dependency is supply-chain surface we avoid.
+- Go 1.22's `ServeMux` supports method-scoped patterns (`"GET /api/health"`), which removes the last reason we would have reached for Gin or Echo. Our server is a handful of routes; a framework would be weight without benefit, and every web-framework dependency is supply-chain surface we avoid.
 - First-class OPAQUE implementation: [`github.com/bytemare/opaque`](https://github.com/bytemare/opaque), a well-maintained RFC-draft-tracking library.
 - Simple deploys: a single static binary to Fly.io, no cross-compilation gymnastics.
 - The audit-log Merkle tree will be implemented from scratch; Go's slice semantics and lack of lifetime-annotation overhead keep that code readable.

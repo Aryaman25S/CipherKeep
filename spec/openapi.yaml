@@ -22,7 +22,7 @@ servers:
   - url: http://localhost:8080
     description: Local dev
 paths:
-  /health:
+  /api/health:
     get:
       summary: Liveness probe.
       operationId: getHealth
@@ -33,7 +33,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
-  /version:
+  /api/version:
     get:
       summary: Service version.
       operationId: getVersion
@@ -46,28 +46,28 @@ paths:
                 $ref: "#/components/schemas/Version"
 
   # -- M3 stubs (OPAQUE registration + login) --
-  /auth/opaque/register/init:
+  /api/auth/opaque/register/init:
     post:
       summary: Begin OPAQUE registration (M3).
       operationId: opaqueRegisterInit
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /auth/opaque/register/finish:
+  /api/auth/opaque/register/finish:
     post:
       summary: Finish OPAQUE registration and upload wrapped long-term keys (M3).
       operationId: opaqueRegisterFinish
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /auth/opaque/login/init:
+  /api/auth/opaque/login/init:
     post:
       summary: Begin OPAQUE login (M3).
       operationId: opaqueLoginInit
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /auth/opaque/login/finish:
+  /api/auth/opaque/login/finish:
     post:
       summary: Finish OPAQUE login, derive session (M3).
       operationId: opaqueLoginFinish
@@ -76,7 +76,7 @@ paths:
           $ref: "#/components/responses/NotYetImplemented"
 
   # -- M4 stubs (vault core) --
-  /files:
+  /api/files:
     get:
       summary: List the authenticated user's accessible files (M4).
       operationId: listFiles
@@ -89,7 +89,7 @@ paths:
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /files/{id}:
+  /api/files/{id}:
     get:
       summary: Download an encrypted file (M4).
       operationId: downloadFile
@@ -103,7 +103,7 @@ paths:
           $ref: "#/components/responses/NotYetImplemented"
 
   # -- M5 stubs (sharing) --
-  /files/{id}/share:
+  /api/files/{id}/share:
     post:
       summary: Add a wrapped file key for another user (M5).
       operationId: shareFile
@@ -115,7 +115,7 @@ paths:
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /users/{id}/pubkey:
+  /api/users/{id}/pubkey:
     get:
       summary: Fetch a user's published pubkey bundle, with key-rotation chain (M5).
       operationId: getUserPubkey
@@ -129,21 +129,21 @@ paths:
           $ref: "#/components/responses/NotYetImplemented"
 
   # -- M6 stubs (audit log) --
-  /audit/pubkey:
+  /api/audit/pubkey:
     get:
       summary: Server's Ed25519 audit-log signing pubkey (M6).
       operationId: getAuditPubkey
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /audit/sth:
+  /api/audit/sth:
     get:
       summary: Latest Signed Tree Head (M6).
       operationId: getSTH
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /audit/proof/inclusion:
+  /api/audit/proof/inclusion:
     get:
       summary: Inclusion proof for a single leaf at a given tree size (M6).
       operationId: getInclusionProof
@@ -159,7 +159,7 @@ paths:
       responses:
         "501":
           $ref: "#/components/responses/NotYetImplemented"
-  /audit/proof/consistency:
+  /api/audit/proof/consistency:
     get:
       summary: Consistency proof between two tree sizes (M6).
       operationId: getConsistencyProof

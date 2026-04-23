@@ -12,7 +12,7 @@ import (
 func TestHealthEndpoint(t *testing.T) {
 	handler := NewRouter(&config.Config{Env: "test"})
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -35,7 +35,7 @@ func TestHealthEndpoint(t *testing.T) {
 func TestVersionEndpoint(t *testing.T) {
 	handler := NewRouter(&config.Config{Env: "test"})
 
-	req := httptest.NewRequest(http.MethodGet, "/version", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/version", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 

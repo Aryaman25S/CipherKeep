@@ -17,11 +17,13 @@ type healthResponse struct {
 }
 
 // NewRouter returns the complete HTTP handler for the CipherKeep server.
-// Routes land in subsequent milestones; M1 exposes only /health and /version.
+// All routes are mounted under `/api/` so the same origin can serve the
+// static SPA at `/` in production, with no dev/prod URL asymmetry.
+// Routes land in subsequent milestones; M1 exposes only health and version.
 func NewRouter(cfg *config.Config) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthResponse{
 			Status:    "ok",
 			Env:       cfg.Env,
@@ -29,7 +31,7 @@ func NewRouter(cfg *config.Config) http.Handler {
 		})
 	})
 
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"service": "cipherkeep",
 			"version": "dev",
