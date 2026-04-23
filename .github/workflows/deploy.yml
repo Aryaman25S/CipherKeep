@@ -1,0 +1,15 @@
+name: deploy
+
+# Placeholder for milestone M12 (Fly.io deploy). The workflow is defined here
+# so the deployment path is visible from day one; it currently runs nothing.
+# See docs/adr/ for the deployment rationale when it lands.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reserved for M12
+        run: echo "Deploy job reserved for milestone M12 (Fly.io + R2)."

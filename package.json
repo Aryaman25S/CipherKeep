@@ -1,0 +1,17 @@
+{
+  "name": "cipherkeep",
+  "private": true,
+  "version": "0.1.0",
+  "description": "End-to-end encrypted file vault with tamper-evident audit log and a cryptography misuse lab.",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm --filter @cipherkeep/client dev",
+    "build": "pnpm --filter @cipherkeep/client build",
+    "typecheck": "pnpm --filter @cipherkeep/client typecheck",
+    "lint": "pnpm --filter @cipherkeep/client lint",
+    "test": "pnpm --filter @cipherkeep/client test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+server/bin/
+server/cipherkeep-server
+server/cipherkeep-audit
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test output
+coverage/
+playwright-report/
+test-results/
+
+# IDE
+.vscode/
+.idea/
+.claude/
+*.swp
+.DS_Store
+
+# Storage / runtime
+/data/
+/blobs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated crypto material — never commit
+*.key
+*.pem
+!docs/**/*.pem
+server-signing.key
+server-signing.pub
+
+# Secrets
+secrets/

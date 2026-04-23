@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  title: CipherKeep API
+  version: 0.1.0-dev
+  description: |
+    Source of truth for the CipherKeep HTTP API. Types generated from this spec
+    land in `server/internal/model/` (Go) and `client/src/api/` (TypeScript);
+    a CI step asserts the generated code is up to date.
+
+    The API surface is intentionally small. The server never sees plaintext, so
+    every write-path endpoint accepts opaque ciphertext plus signed metadata
+    and records one entry in the tamper-evident audit log.
+
+    **Milestone coverage:**
+    - M1 (current): /health, /version.
+    - M3: /auth/opaque/register, /auth/opaque/login, /me.
+    - M4: /files (upload, list, download).
+    - M5: /files/{id}/share, /users/{id}/pubkey.
+    - M6: /audit/pubkey, /audit/sth, /audit/proof/inclusion, /audit/proof/consistency.
+    - M8: /me/rotate, /me/password.
+servers:
+  - url: http://localhost:8080
+    description: Local dev
+paths:
+  /health:
+    get:
+      summary: Liveness probe.
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /version:
+    get:
+      summary: Service version.
+      operationId: getVersion
+      responses:
+        "200":
+          description: Version info.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+
+  # -- M3 stubs (OPAQUE registration + login) --
+  /auth/opaque/register/init:
+    post:
+      summary: Begin OPAQUE registration (M3).
+      operationId: opaqueRegisterInit
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /auth/opaque/register/finish:
+    post:
+      summary: Finish OPAQUE registration and upload wrapped long-term keys (M3).
+      operationId: opaqueRegisterFinish
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /auth/opaque/login/init:
+    post:
+      summary: Begin OPAQUE login (M3).
+      operationId: opaqueLoginInit
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /auth/opaque/login/finish:
+    post:
+      summary: Finish OPAQUE login, derive session (M3).
+      operationId: opaqueLoginFinish
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+
+  # -- M4 stubs (vault core) --
+  /files:
+    get:
+      summary: List the authenticated user's accessible files (M4).
+      operationId: listFiles
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+    post:
+      summary: Upload a new file (M4). Body is a multipart stream of secretstream-encrypted chunks plus signed metadata.
+      operationId: uploadFile
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /files/{id}:
+    get:
+      summary: Download an encrypted file (M4).
+      operationId: downloadFile
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+
+  # -- M5 stubs (sharing) --
+  /files/{id}/share:
+    post:
+      summary: Add a wrapped file key for another user (M5).
+      operationId: shareFile
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /users/{id}/pubkey:
+    get:
+      summary: Fetch a user's published pubkey bundle, with key-rotation chain (M5).
+      operationId: getUserPubkey
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+
+  # -- M6 stubs (audit log) --
+  /audit/pubkey:
+    get:
+      summary: Server's Ed25519 audit-log signing pubkey (M6).
+      operationId: getAuditPubkey
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /audit/sth:
+    get:
+      summary: Latest Signed Tree Head (M6).
+      operationId: getSTH
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /audit/proof/inclusion:
+    get:
+      summary: Inclusion proof for a single leaf at a given tree size (M6).
+      operationId: getInclusionProof
+      parameters:
+        - in: query
+          name: leaf_hash
+          required: true
+          schema: { type: string, description: base64 SHA-256 }
+        - in: query
+          name: tree_size
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+  /audit/proof/consistency:
+    get:
+      summary: Consistency proof between two tree sizes (M6).
+      operationId: getConsistencyProof
+      parameters:
+        - in: query
+          name: from
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - in: query
+          name: to
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "501":
+          $ref: "#/components/responses/NotYetImplemented"
+
+components:
+  responses:
+    NotYetImplemented:
+      description: Endpoint reserved for a future milestone.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+  schemas:
+    Health:
+      type: object
+      required: [status, env, timestamp]
+      properties:
+        status: { type: string, enum: [ok] }
+        env: { type: string }
+        timestamp: { type: string, format: date-time }
+    Version:
+      type: object
+      required: [service, version]
+      properties:
+        service: { type: string }
+        version: { type: string }
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
