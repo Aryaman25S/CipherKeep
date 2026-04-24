@@ -1,0 +1,77 @@
+// Typed HTTP client for the CipherKeep API. Everything lives under `/api/`
+// (see server/internal/api/router.go). Binary fields on the wire are
+// base64url-encoded without padding (Go `base64.RawURLEncoding`).
+
+export class APIError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+    this.name = "APIError";
+  }
+}
+
+type RawJSON = Record<string, unknown>;
+
+async function request<T>(path: string, init: RequestInit, bearer?: string): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("content-type") && init.body) headers.set("content-type", "application/json");
+  if (bearer) headers.set("authorization", `Bearer ${bearer}`);
+  const r = await fetch("/api" + path, { ...init, headers });
+  let parsed: RawJSON = {};
+  try {
+    parsed = (await r.json()) as RawJSON;
+  } catch {
+    /* allow empty body on 204-ish responses */
+  }
+  if (!r.ok) {
+    const code = typeof parsed["code"] === "string" ? parsed["code"] : "unknown";
+    const msg = typeof parsed["message"] === "string" ? parsed["message"] : r.statusText;
+    throw new APIError(r.status, code, msg);
+  }
+  return parsed as T;
+}
+
+export const api = {
+  post<T>(path: string, body: unknown, bearer?: string): Promise<T> {
+    return request<T>(path, { method: "POST", body: JSON.stringify(body) }, bearer);
+  },
+  get<T>(path: string, bearer?: string): Promise<T> {
+    return request<T>(path, { method: "GET" }, bearer);
+  },
+};
+
+// ---- Auth endpoint schemas (match spec/openapi.yaml) ---------------------
+
+export interface SaltResponse {
+  salt: string;
+}
+export interface RegisterRequest {
+  username: string;
+  auth_key: string;
+  wrapped_mk: string;
+  wrapped_signing_key: string;
+  wrapped_enc_key: string;
+  public_signing_key: string;
+  public_enc_key: string;
+  pubkey_binding_signature: string;
+}
+export interface RegisterResponse {
+  user_id: string;
+}
+export interface LoginRequest {
+  username: string;
+  auth_key: string;
+}
+export interface LoginResponse {
+  session_token: string;
+  user_id: string;
+  username: string;
+  wrapped_mk: string;
+  wrapped_signing_key: string;
+  wrapped_enc_key: string;
+}
+export interface MeResponse {
+  user_id: string;
+  username: string;
+  public_signing_key: string;
+  public_enc_key: string;
+}

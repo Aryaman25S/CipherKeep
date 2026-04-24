@@ -49,6 +49,8 @@ export {
   bytesEqual,
   bytesToHex,
   hexToBytes,
+  bytesToBase64url,
+  base64urlToBytes,
   utf8Encode,
   utf8Decode,
 } from "./bytes";

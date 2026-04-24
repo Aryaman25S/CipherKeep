@@ -64,3 +64,19 @@ export function utf8Encode(s: string): Uint8Array {
 export function utf8Decode(b: Uint8Array): string {
   return textDecoder.decode(b);
 }
+
+// Base64url without padding. Matches Go's base64.RawURLEncoding.
+
+export function bytesToBase64url(b: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function base64urlToBytes(s: string): Uint8Array {
+  const padded = s + "=".repeat((4 - (s.length % 4)) % 4);
+  const bin = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
