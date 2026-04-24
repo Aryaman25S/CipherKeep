@@ -39,6 +39,10 @@ test-results/
 *.sqlite
 *.sqlite3
 
+# Server-local state. Contains OPAQUE long-term key material in dev.
+# Never commit; leaking this breaks every existing registration's login.
+server/var/
+
 # Generated crypto material — never commit
 *.key
 *.pem

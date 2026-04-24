@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/aryaman/cipherkeep/server/internal/api"
+	"github.com/aryaman/cipherkeep/server/internal/auth"
 	"github.com/aryaman/cipherkeep/server/internal/config"
+	"github.com/aryaman/cipherkeep/server/internal/store"
 )
 
 func main() {
@@ -24,9 +26,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	opaq, err := auth.NewServer(auth.ServerConfig{
+		KeyPath:        cfg.OpaqueKeyPath,
+		KeyMaterialHex: cfg.OpaqueKeyHex,
+		Generate:       cfg.Env != "prod",
+		ServerIdentity: cfg.ServerIdentity,
+	})
+	if err != nil {
+		logger.Error("opaque bootstrap", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("opaque ready", "server_identity", cfg.ServerIdentity)
+
+	users := store.NewMemory()
+	handlers := api.NewHandlers(cfg, opaq, users)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.NewRouter(cfg),
+		Handler:           api.NewRouter(handlers, users),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

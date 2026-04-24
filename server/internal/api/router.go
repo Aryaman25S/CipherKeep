@@ -1,48 +1,34 @@
 // Package api wires HTTP routes to handlers. The router is deliberately thin:
-// every route lives here so a reviewer can see the full server surface at a glance.
+// every route lives in this file so a reviewer can see the full server surface
+// at a glance. Handlers themselves live in handlers.go.
 package api
 
 import (
-	"encoding/json"
 	"net/http"
-	"time"
 
-	"github.com/aryaman/cipherkeep/server/internal/config"
+	"github.com/aryaman/cipherkeep/server/internal/auth"
+	"github.com/aryaman/cipherkeep/server/internal/store"
 )
 
-type healthResponse struct {
-	Status    string    `json:"status"`
-	Env       string    `json:"env"`
-	Timestamp time.Time `json:"timestamp"`
-}
-
-// NewRouter returns the complete HTTP handler for the CipherKeep server.
-// All routes are mounted under `/api/` so the same origin can serve the
-// static SPA at `/` in production, with no dev/prod URL asymmetry.
-// Routes land in subsequent milestones; M1 exposes only health and version.
-func NewRouter(cfg *config.Config) http.Handler {
+// NewRouter returns the complete HTTP handler. All routes mount under `/api/`
+// so the same origin can serve the static SPA at `/` in production. Routes
+// marked "auth" run behind the session-bearer middleware.
+func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, healthResponse{
-			Status:    "ok",
-			Env:       cfg.Env,
-			Timestamp: time.Now().UTC(),
-		})
-	})
+	// Public probes.
+	mux.HandleFunc("GET /api/health", h.getHealth)
+	mux.HandleFunc("GET /api/version", h.getVersion)
 
-	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"service": "cipherkeep",
-			"version": "dev",
-		})
-	})
+	// OPAQUE auth endpoints.
+	mux.HandleFunc("GET /api/auth/server-info", h.getServerInfo)
+	mux.HandleFunc("POST /api/auth/opaque/register/init", h.registerInit)
+	mux.HandleFunc("POST /api/auth/opaque/register/finish", h.registerFinish)
+	mux.HandleFunc("POST /api/auth/opaque/login/init", h.loginInit)
+	mux.HandleFunc("POST /api/auth/opaque/login/finish", h.loginFinish)
+
+	// Session-protected endpoints. Wrap the handler in RequireSession.
+	mux.Handle("GET /api/me", auth.RequireSession(users, http.HandlerFunc(h.getMe)))
 
 	return mux
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

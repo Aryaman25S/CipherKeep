@@ -16,17 +16,28 @@ type Config struct {
 	S3Bucket    string
 	S3AccessKey string
 	S3SecretKey string
+
+	// OPAQUE server bootstrap. Exactly one of the two must resolve to key
+	// material at startup. In dev, if neither is set, we generate material
+	// and persist it to OpaqueKeyPath. In prod, OpaqueKeyHex (from a secret
+	// manager) is required; missing material is fatal.
+	OpaqueKeyPath  string
+	OpaqueKeyHex   string
+	ServerIdentity string
 }
 
 func Load() (*Config, error) {
 	c := &Config{
-		Addr:        envOr("CIPHERKEEP_ADDR", ":8080"),
-		Env:         envOr("CIPHERKEEP_ENV", "dev"),
-		DatabaseURL: os.Getenv("CIPHERKEEP_DATABASE_URL"),
-		S3Endpoint:  os.Getenv("CIPHERKEEP_S3_ENDPOINT"),
-		S3Bucket:    envOr("CIPHERKEEP_S3_BUCKET", "cipherkeep-blobs"),
-		S3AccessKey: os.Getenv("CIPHERKEEP_S3_ACCESS_KEY"),
-		S3SecretKey: os.Getenv("CIPHERKEEP_S3_SECRET_KEY"),
+		Addr:           envOr("CIPHERKEEP_ADDR", ":8080"),
+		Env:            envOr("CIPHERKEEP_ENV", "dev"),
+		DatabaseURL:    os.Getenv("CIPHERKEEP_DATABASE_URL"),
+		S3Endpoint:     os.Getenv("CIPHERKEEP_S3_ENDPOINT"),
+		S3Bucket:       envOr("CIPHERKEEP_S3_BUCKET", "cipherkeep-blobs"),
+		S3AccessKey:    os.Getenv("CIPHERKEEP_S3_ACCESS_KEY"),
+		S3SecretKey:    os.Getenv("CIPHERKEEP_S3_SECRET_KEY"),
+		OpaqueKeyPath:  envOr("CIPHERKEEP_OPAQUE_KEY_PATH", "./var/opaque-keys.hex"),
+		OpaqueKeyHex:   os.Getenv("CIPHERKEEP_OPAQUE_KEY"),
+		ServerIdentity: envOr("CIPHERKEEP_SERVER_IDENTITY", "cipherkeep.local"),
 	}
 	if c.Env == "prod" {
 		missing := []string{}
@@ -38,6 +49,9 @@ func Load() (*Config, error) {
 		}
 		if c.S3AccessKey == "" || c.S3SecretKey == "" {
 			missing = append(missing, "CIPHERKEEP_S3_ACCESS_KEY/SECRET_KEY")
+		}
+		if c.OpaqueKeyHex == "" {
+			missing = append(missing, "CIPHERKEEP_OPAQUE_KEY")
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("prod mode requires: %s", strings.Join(missing, ", "))
