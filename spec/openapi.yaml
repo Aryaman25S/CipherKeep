@@ -45,35 +45,86 @@ paths:
               schema:
                 $ref: "#/components/schemas/Version"
 
-  # -- M3 stubs (OPAQUE registration + login) --
-  /api/auth/opaque/register/init:
+  # -- M3 auth (Argon2id-derived AK; see docs/adr/0002) --
+  /api/auth/salt:
     post:
-      summary: Begin OPAQUE registration (M3).
-      operationId: opaqueRegisterInit
+      summary: |
+        Return the deterministic per-user salt the client must use for
+        Argon2id. Same response for real and unknown users (not an
+        enumeration oracle).
+      operationId: getSalt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaltRequest" }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
-  /api/auth/opaque/register/finish:
+        "200":
+          description: Salt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SaltResponse" }
+  /api/auth/register:
     post:
-      summary: Finish OPAQUE registration and upload wrapped long-term keys (M3).
-      operationId: opaqueRegisterFinish
+      summary: |
+        Create a new account. Client sends the Argon2id-derived auth key
+        plus wrapped long-term keys. Server stores SHA-256 of the auth key
+        and the opaque ciphertexts; no plaintext or password equivalent
+        is persisted.
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
-  /api/auth/opaque/login/init:
+        "200":
+          description: Registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterResponse" }
+        "409":
+          description: Username already taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+  /api/auth/login:
     post:
-      summary: Begin OPAQUE login (M3).
-      operationId: opaqueLoginInit
+      summary: |
+        Verify the auth key and mint a session bearer token. Response
+        includes the wrapped master key and private-key material so the
+        client can unwrap them locally with the KEK it holds.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
-  /api/auth/opaque/login/finish:
-    post:
-      summary: Finish OPAQUE login, derive session (M3).
-      operationId: opaqueLoginFinish
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          description: Invalid credentials (same shape for unknown user and wrong auth key).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+  /api/me:
+    get:
+      summary: Return the authenticated user's public profile.
+      operationId: getMe
+      security:
+        - bearer: []
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Current user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: Missing or invalid bearer token.
 
   # -- M4 stubs (vault core) --
   /api/files:
@@ -177,6 +228,11 @@ paths:
           $ref: "#/components/responses/NotYetImplemented"
 
 components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Session token minted by /api/auth/login.
   responses:
     NotYetImplemented:
       description: Endpoint reserved for a future milestone.
@@ -204,3 +260,64 @@ components:
       properties:
         code: { type: string }
         message: { type: string }
+
+    # Binary fields throughout these schemas are base64url-std without padding.
+    SaltRequest:
+      type: object
+      required: [username]
+      properties:
+        username: { type: string, minLength: 3, maxLength: 32 }
+    SaltResponse:
+      type: object
+      required: [salt]
+      properties:
+        salt: { type: string, description: "16 bytes, base64url." }
+    RegisterRequest:
+      type: object
+      required:
+        - username
+        - auth_key
+        - wrapped_mk
+        - wrapped_signing_key
+        - wrapped_enc_key
+        - public_signing_key
+        - public_enc_key
+        - pubkey_binding_signature
+      properties:
+        username: { type: string }
+        auth_key: { type: string, description: "32 bytes, base64url. AK = Argon2id(password, salt)[:32]." }
+        wrapped_mk: { type: string, description: "AEAD(KEK, MK) with nonce prefix." }
+        wrapped_signing_key: { type: string, description: "AEAD(MK, sk_sig)." }
+        wrapped_enc_key: { type: string, description: "AEAD(MK, sk_enc)." }
+        public_signing_key: { type: string, description: "32 bytes, Ed25519 pk_sig." }
+        public_enc_key: { type: string, description: "32 bytes, X25519 pk_enc." }
+        pubkey_binding_signature: { type: string, description: "64 bytes, Ed25519 sig over canonical(pk_sig||pk_enc)." }
+    RegisterResponse:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { type: string }
+    LoginRequest:
+      type: object
+      required: [username, auth_key]
+      properties:
+        username: { type: string }
+        auth_key: { type: string }
+    LoginResponse:
+      type: object
+      required: [session_token, user_id, username, wrapped_mk, wrapped_signing_key, wrapped_enc_key]
+      properties:
+        session_token: { type: string }
+        user_id: { type: string }
+        username: { type: string }
+        wrapped_mk: { type: string }
+        wrapped_signing_key: { type: string }
+        wrapped_enc_key: { type: string }
+    Me:
+      type: object
+      required: [user_id, username, public_signing_key, public_enc_key]
+      properties:
+        user_id: { type: string }
+        username: { type: string }
+        public_signing_key: { type: string }
+        public_enc_key: { type: string }

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,16 +19,16 @@ import (
 
 // Handlers owns the dependencies every HTTP route shares. One instance per
 // running server; safe for concurrent use across goroutines because both the
-// OPAQUE server and the in-memory store are internally synchronized.
+// auth server and the in-memory store are internally synchronized.
 type Handlers struct {
-	cfg    *config.Config
-	opaque *auth.Server
-	users  store.UserStore
-	now    func() time.Time
+	cfg   *config.Config
+	authS *auth.Server
+	users store.UserStore
+	now   func() time.Time
 }
 
-func NewHandlers(cfg *config.Config, opaq *auth.Server, users store.UserStore) *Handlers {
-	return &Handlers{cfg: cfg, opaque: opaq, users: users, now: time.Now}
+func NewHandlers(cfg *config.Config, authS *auth.Server, users store.UserStore) *Handlers {
+	return &Handlers{cfg: cfg, authS: authS, users: users, now: time.Now}
 }
 
 // -------- request & response envelopes ---------------------------------
@@ -50,25 +49,16 @@ type versionResponse struct {
 	Version string `json:"version"`
 }
 
-type serverInfoResponse struct {
-	PublicKey      string `json:"public_key"`       // base64url, 32 bytes of Ristretto-encoded AKE pubkey.
-	ServerIdentity string `json:"server_identity"`
+type saltRequest struct {
+	Username string `json:"username"`
+}
+type saltResponse struct {
+	Salt string `json:"salt"` // base64url, SaltBytes (16).
 }
 
-type registerInitRequest struct {
-	Username            string `json:"username"`
-	RegistrationRequest string `json:"registration_request"`
-}
-type registerInitResponse struct {
-	RegistrationResponse string `json:"registration_response"`
-	CredentialIdentifier string `json:"credential_identifier"` // 32 random bytes for this user.
-	PublicKey            string `json:"public_key"`            // echoed; client also pins from server-info.
-	ServerIdentity       string `json:"server_identity"`
-}
-
-type registerFinishRequest struct {
+type registerRequest struct {
 	Username               string `json:"username"`
-	RegistrationRecord     string `json:"registration_record"`
+	AuthKey                string `json:"auth_key"`
 	WrappedMK              string `json:"wrapped_mk"`
 	WrappedSigningKey      string `json:"wrapped_signing_key"`
 	WrappedEncKey          string `json:"wrapped_enc_key"`
@@ -76,27 +66,15 @@ type registerFinishRequest struct {
 	PublicEncKey           string `json:"public_enc_key"`
 	PubkeyBindingSignature string `json:"pubkey_binding_signature"`
 }
-type registerFinishResponse struct {
-	UserID string `json:"user_id"` // hex of credentialIdentifier; stable per user.
+type registerResponse struct {
+	UserID string `json:"user_id"`
 }
 
-type loginInitRequest struct {
+type loginRequest struct {
 	Username string `json:"username"`
-	KE1      string `json:"ke1"`
+	AuthKey  string `json:"auth_key"`
 }
-type loginInitResponse struct {
-	LoginID              string `json:"login_id"` // opaque; echo on /login/finish.
-	KE2                  string `json:"ke2"`
-	CredentialIdentifier string `json:"credential_identifier"`
-	PublicKey            string `json:"public_key"`
-	ServerIdentity       string `json:"server_identity"`
-}
-
-type loginFinishRequest struct {
-	LoginID string `json:"login_id"`
-	KE3     string `json:"ke3"`
-}
-type loginFinishResponse struct {
+type loginResponse struct {
 	SessionToken      string `json:"session_token"`
 	UserID            string `json:"user_id"`
 	Username          string `json:"username"`
@@ -124,20 +102,14 @@ func (h *Handlers) getVersion(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, versionResponse{Service: "cipherkeep", Version: "dev"})
 }
 
-func (h *Handlers) getServerInfo(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, serverInfoResponse{
-		PublicKey:      b64(h.opaque.ServerPublicKey()),
-		ServerIdentity: string(h.opaque.ServerIdentity()),
-	})
-}
-
-const pendingRegistrationTTL = 5 * time.Minute
-const pendingLoginTTL = 2 * time.Minute
-
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
 
-func (h *Handlers) registerInit(w http.ResponseWriter, r *http.Request) {
-	var req registerInitRequest
+// postSalt returns the per-user salt. The salt is deterministic HMAC-derived
+// and identical for registered and unknown users, so this endpoint is not an
+// enumeration oracle — callers cannot distinguish "user exists" from the
+// response. The only guard here is the username-format check.
+func (h *Handlers) postSalt(w http.ResponseWriter, r *http.Request) {
+	var req saltRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -145,63 +117,21 @@ func (h *Handlers) registerInit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_username", "3-32 chars, [A-Za-z0-9_.-] only")
 		return
 	}
-	regReq, err := b64Decode(req.RegistrationRequest)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "registration_request is not base64url")
-		return
-	}
-
-	credID, err := auth.RandomCredentialIdentifier()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "failed to generate credential id")
-		return
-	}
-
-	// Reserve the username before doing any expensive OPAQUE math. If the
-	// reservation fails we return 409 without revealing whether the clash is
-	// with a completed registration or an in-flight one; both mean "this
-	// username is currently unavailable."
-	if err := h.users.CreatePendingRegistration(&model.PendingRegistration{
-		Username:             req.Username,
-		CredentialIdentifier: credID,
-		ExpiresAt:            h.now().Add(pendingRegistrationTTL),
-	}); err != nil {
-		if errors.Is(err, store.ErrUsernameTaken) {
-			writeError(w, http.StatusConflict, "username_taken", "username is unavailable")
-			return
-		}
-		slog.Error("pending registration", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "reservation failed")
-		return
-	}
-
-	resp, err := h.opaque.RegistrationResponse(regReq, credID)
-	if err != nil {
-		slog.Error("opaque registration response", "err", err)
-		writeError(w, http.StatusBadRequest, "bad_request", "registration request invalid")
-		return
-	}
-	writeJSON(w, http.StatusOK, registerInitResponse{
-		RegistrationResponse: b64(resp),
-		CredentialIdentifier: b64(credID),
-		PublicKey:            b64(h.opaque.ServerPublicKey()),
-		ServerIdentity:       string(h.opaque.ServerIdentity()),
-	})
+	writeJSON(w, http.StatusOK, saltResponse{Salt: b64(h.authS.Salt(req.Username))})
 }
 
-func (h *Handlers) registerFinish(w http.ResponseWriter, r *http.Request) {
-	var req registerFinishRequest
+func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
+	var req registerRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	pending, err := h.users.ConsumePendingRegistration(req.Username)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "no_pending", "no pending registration for that username (or it expired)")
+	if !usernameRe.MatchString(req.Username) {
+		writeError(w, http.StatusBadRequest, "invalid_username", "3-32 chars, [A-Za-z0-9_.-] only")
 		return
 	}
-	record, err := b64Decode(req.RegistrationRecord)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "registration_record is not base64url")
+	ak, err := b64Decode(req.AuthKey)
+	if err != nil || len(ak) != auth.AuthKeyBytes {
+		writeError(w, http.StatusBadRequest, "bad_request", "auth_key must be base64url and 32 bytes")
 		return
 	}
 	wrappedMK, err1 := b64Decode(req.WrappedMK)
@@ -221,10 +151,15 @@ func (h *Handlers) registerFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	uid, err := auth.RandomUserID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not mint user id")
+		return
+	}
 	u := &model.User{
-		ID:                     hex.EncodeToString(pending.CredentialIdentifier),
+		ID:                     hex.EncodeToString(uid),
 		Username:               req.Username,
-		OPAQUERegistrationBlob: record,
+		AuthKeyHash:            auth.HashAuthKey(ak),
 		WrappedMK:              wrappedMK,
 		WrappedSigningKey:      wrappedSK,
 		WrappedEncKey:          wrappedEK,
@@ -242,103 +177,42 @@ func (h *Handlers) registerFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not create user")
 		return
 	}
-	writeJSON(w, http.StatusOK, registerFinishResponse{UserID: u.ID})
+	writeJSON(w, http.StatusOK, registerResponse{UserID: u.ID})
 }
 
-func (h *Handlers) loginInit(w http.ResponseWriter, r *http.Request) {
-	var req loginInitRequest
+func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
+	var req loginRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	ke1, err := b64Decode(req.KE1)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "ke1 is not base64url")
+	ak, err := b64Decode(req.AuthKey)
+	if err != nil || len(ak) != auth.AuthKeyBytes {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
 
 	u, err := h.users.GetUserByUsername(req.Username)
 	if err != nil {
-		// Intentionally vague: do not let the attacker distinguish "user
-		// exists but password is wrong" from "user does not exist". OPAQUE
-		// has a fake-record mechanism for this, but the simpler form for M3
-		// returns the same error shape; timing side-channels remain, which
-		// we accept and document.
+		// Run a dummy compare so the response time for an unknown user is
+		// close to the time for a known-but-wrong-password user. Not a
+		// perfect timing defense — just reduces the easiest oracle.
+		dummy := auth.HashAuthKey(make([]byte, auth.AuthKeyBytes))
+		_ = auth.VerifyAuthKey(ak, dummy)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
-	credID, err := hex.DecodeString(u.ID)
-	if err != nil {
-		slog.Error("decode credential id", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
-
-	ke2, expectedMAC, sessionSecret, err := h.opaque.BeginLogin(
-		ke1, u.OPAQUERegistrationBlob, credID, []byte(u.Username),
-	)
-	if err != nil {
-		// Anything wrong with KE1 or the record → vague error to the client.
+	if !auth.VerifyAuthKey(ak, u.AuthKeyHash) {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
 
-	loginID, err := randomToken(16)
-	if err != nil {
-		slog.Error("random login id", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
-	if err := h.users.CreatePendingLogin(loginID, &model.PendingLogin{
-		UserID:            u.ID,
-		ExpectedClientMAC: expectedMAC,
-		SessionSecret:     sessionSecret,
-		ExpiresAt:         h.now().Add(pendingLoginTTL),
-	}); err != nil {
-		slog.Error("pending login", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
-	writeJSON(w, http.StatusOK, loginInitResponse{
-		LoginID:              loginID,
-		KE2:                  b64(ke2),
-		CredentialIdentifier: b64(credID),
-		PublicKey:            b64(h.opaque.ServerPublicKey()),
-		ServerIdentity:       string(h.opaque.ServerIdentity()),
-	})
-}
-
-func (h *Handlers) loginFinish(w http.ResponseWriter, r *http.Request) {
-	var req loginFinishRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	pending, err := h.users.ConsumePendingLogin(req.LoginID)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
-		return
-	}
-	ke3, err := b64Decode(req.KE3)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "ke3 is not base64url")
-		return
-	}
-	if err := h.opaque.FinishLogin(ke3, pending.ExpectedClientMAC); err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
-		return
-	}
-	u, err := h.users.GetUserByID(pending.UserID)
-	if err != nil {
-		slog.Error("user disappeared between init and finish", "user_id", pending.UserID)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
 	token, err := auth.MintSession(h.users, u.ID, h.now())
 	if err != nil {
 		slog.Error("mint session", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, loginFinishResponse{
+	writeJSON(w, http.StatusOK, loginResponse{
 		SessionToken:      token,
 		UserID:            u.ID,
 		Username:          u.Username,
@@ -394,13 +268,5 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errorBody{Code: code, Message: msg})
 }
 
-func b64(b []byte) string         { return base64.RawURLEncoding.EncodeToString(b) }
+func b64(b []byte) string                { return base64.RawURLEncoding.EncodeToString(b) }
 func b64Decode(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }
-
-func randomToken(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}

@@ -17,13 +17,12 @@ type Config struct {
 	S3AccessKey string
 	S3SecretKey string
 
-	// OPAQUE server bootstrap. Exactly one of the two must resolve to key
-	// material at startup. In dev, if neither is set, we generate material
-	// and persist it to OpaqueKeyPath. In prod, OpaqueKeyHex (from a secret
-	// manager) is required; missing material is fatal.
-	OpaqueKeyPath  string
-	OpaqueKeyHex   string
-	ServerIdentity string
+	// Auth server long-term secret. Exactly one of the two must resolve at
+	// startup. In dev, if neither is set, we generate material and persist
+	// it to AuthKeyPath. In prod, AuthKeyHex (from a secret manager) is
+	// required; missing material is fatal.
+	AuthKeyPath string
+	AuthKeyHex  string
 }
 
 func Load() (*Config, error) {
@@ -35,9 +34,8 @@ func Load() (*Config, error) {
 		S3Bucket:       envOr("CIPHERKEEP_S3_BUCKET", "cipherkeep-blobs"),
 		S3AccessKey:    os.Getenv("CIPHERKEEP_S3_ACCESS_KEY"),
 		S3SecretKey:    os.Getenv("CIPHERKEEP_S3_SECRET_KEY"),
-		OpaqueKeyPath:  envOr("CIPHERKEEP_OPAQUE_KEY_PATH", "./var/opaque-keys.hex"),
-		OpaqueKeyHex:   os.Getenv("CIPHERKEEP_OPAQUE_KEY"),
-		ServerIdentity: envOr("CIPHERKEEP_SERVER_IDENTITY", "cipherkeep.local"),
+		AuthKeyPath: envOr("CIPHERKEEP_AUTH_KEY_PATH", "./var/auth-key.hex"),
+		AuthKeyHex:  os.Getenv("CIPHERKEEP_AUTH_KEY"),
 	}
 	if c.Env == "prod" {
 		missing := []string{}
@@ -50,8 +48,8 @@ func Load() (*Config, error) {
 		if c.S3AccessKey == "" || c.S3SecretKey == "" {
 			missing = append(missing, "CIPHERKEEP_S3_ACCESS_KEY/SECRET_KEY")
 		}
-		if c.OpaqueKeyHex == "" {
-			missing = append(missing, "CIPHERKEEP_OPAQUE_KEY")
+		if c.AuthKeyHex == "" {
+			missing = append(missing, "CIPHERKEEP_AUTH_KEY")
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("prod mode requires: %s", strings.Join(missing, ", "))

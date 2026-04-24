@@ -20,14 +20,13 @@ func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	mux.HandleFunc("GET /api/health", h.getHealth)
 	mux.HandleFunc("GET /api/version", h.getVersion)
 
-	// OPAQUE auth endpoints.
-	mux.HandleFunc("GET /api/auth/server-info", h.getServerInfo)
-	mux.HandleFunc("POST /api/auth/opaque/register/init", h.registerInit)
-	mux.HandleFunc("POST /api/auth/opaque/register/finish", h.registerFinish)
-	mux.HandleFunc("POST /api/auth/opaque/login/init", h.loginInit)
-	mux.HandleFunc("POST /api/auth/opaque/login/finish", h.loginFinish)
+	// Auth endpoints. The /salt endpoint returns deterministic per-user
+	// salts and is not an enumeration oracle (see handlers.go).
+	mux.HandleFunc("POST /api/auth/salt", h.postSalt)
+	mux.HandleFunc("POST /api/auth/register", h.register)
+	mux.HandleFunc("POST /api/auth/login", h.login)
 
-	// Session-protected endpoints. Wrap the handler in RequireSession.
+	// Session-protected endpoints.
 	mux.Handle("GET /api/me", auth.RequireSession(users, http.HandlerFunc(h.getMe)))
 
 	return mux

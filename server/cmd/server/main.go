@@ -26,20 +26,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	opaq, err := auth.NewServer(auth.ServerConfig{
-		KeyPath:        cfg.OpaqueKeyPath,
-		KeyMaterialHex: cfg.OpaqueKeyHex,
+	authS, err := auth.NewServer(auth.ServerConfig{
+		KeyPath:        cfg.AuthKeyPath,
+		KeyMaterialHex: cfg.AuthKeyHex,
 		Generate:       cfg.Env != "prod",
-		ServerIdentity: cfg.ServerIdentity,
 	})
 	if err != nil {
-		logger.Error("opaque bootstrap", "err", err)
+		logger.Error("auth bootstrap", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("opaque ready", "server_identity", cfg.ServerIdentity)
+	logger.Info("auth ready")
 
 	users := store.NewMemory()
-	handlers := api.NewHandlers(cfg, opaq, users)
+	handlers := api.NewHandlers(cfg, authS, users)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
