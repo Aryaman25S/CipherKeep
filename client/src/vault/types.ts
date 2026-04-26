@@ -15,6 +15,25 @@ export interface VaultFileListItem {
   metadata: FileMetadata;
   ciphertextSize: number;
   createdAt: string;
+  /**
+   * "owned" — the user uploaded this file themselves; the row's envelope
+   *           is the original upload envelope, signed by the user's own pk_sig.
+   * "shared" — another user shared this file with the current user; the
+   *            row's envelope is a share envelope signed by `sharedBy`.
+   */
+  kind: "owned" | "shared";
+  /** Present iff `kind === "shared"`. */
+  sharedBy?: { userID: string; username: string };
+  /**
+   * Raw bytes that the share orchestration needs. Populated only on
+   * owned files (M5 restricts re-sharing) so the UI can pass a list-row
+   * straight into shareFile() without an extra round-trip.
+   */
+  shareSource?: {
+    wrappedFKForOwner: Uint8Array;
+    encryptedMetadata: Uint8Array;
+    ciphertextHash: Uint8Array;
+  };
 }
 
 // Returned by downloadFile — caller turns this into a browser Blob and

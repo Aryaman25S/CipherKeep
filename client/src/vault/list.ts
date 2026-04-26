@@ -4,12 +4,22 @@ import type { Session } from "../auth/session";
 import type { VaultFileListItem } from "./types";
 import { decryptMetadata } from "./wire";
 
+interface ServerSharedBy {
+  user_id: string;
+  username: string;
+  public_signing_key: string;
+  public_enc_key: string;
+  pubkey_binding_signature: string;
+}
+
 interface ServerFileListItem {
   id: string;
+  kind: "owned" | "shared";
+  shared_by?: ServerSharedBy;
   envelope: string;
   signature: string;
   encrypted_metadata: string;
-  wrapped_fk_for_owner: string;
+  wrapped_fk: string;
   ciphertext_hash: string;
   ciphertext_size: number;
   created_at: string;
@@ -20,9 +30,10 @@ interface ServerFileList {
 }
 
 /**
- * Lists the user's vault entries with their plaintext metadata visible to
- * the UI. Per row we unwrap the FK with sk_enc and AEAD-decrypt the
- * metadata blob — no network on the per-row crypto.
+ * Lists the user's vault entries — owned files and files shared with them
+ * — with their plaintext metadata visible to the UI. Per row we unwrap
+ * the FK with sk_enc and AEAD-decrypt the metadata blob; no network on
+ * the per-row crypto.
  *
  * This deliberately does *not* verify the per-row Ed25519 signature: the
  * list view is informational and the FK unwrap + AEAD tag check on the
@@ -39,14 +50,28 @@ export async function listVaultFiles(session: Session): Promise<VaultFileListIte
 
   const out: VaultFileListItem[] = [];
   for (const row of resp.files) {
-    const wrappedFK = base64urlToBytes(row.wrapped_fk_for_owner);
+    const wrappedFK = base64urlToBytes(row.wrapped_fk);
     const fk = await keywrapUnwrap(wrappedFK, encKeypair);
-    const metadata = await decryptMetadata(base64urlToBytes(row.encrypted_metadata), fk);
+    const encryptedMetadata = base64urlToBytes(row.encrypted_metadata);
+    const metadata = await decryptMetadata(encryptedMetadata, fk);
     out.push({
       id: row.id,
       metadata,
       ciphertextSize: row.ciphertext_size,
       createdAt: row.created_at,
+      kind: row.kind,
+      sharedBy:
+        row.shared_by && row.kind === "shared"
+          ? { userID: row.shared_by.user_id, username: row.shared_by.username }
+          : undefined,
+      shareSource:
+        row.kind === "owned"
+          ? {
+              wrappedFKForOwner: wrappedFK,
+              encryptedMetadata,
+              ciphertextHash: base64urlToBytes(row.ciphertext_hash),
+            }
+          : undefined,
     });
   }
   return out;

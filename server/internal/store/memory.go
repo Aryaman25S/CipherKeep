@@ -12,11 +12,12 @@ import (
 // dev and tests. Not durable. Postgres-backed implementation lands later.
 type Memory struct {
 	mu        sync.Mutex
-	users     map[string]*model.User // keyed by username
-	usersByID map[string]*model.User // keyed by ID
-	sessions  []*model.Session       // linear scan; fine for dev.
-	files     map[string]*model.File // keyed by file ID
-	now       func() time.Time       // overridable for tests.
+	users     map[string]*model.User       // keyed by username
+	usersByID map[string]*model.User       // keyed by ID
+	sessions  []*model.Session             // linear scan; fine for dev.
+	files     map[string]*model.File       // keyed by file ID
+	shares    map[string]*model.ShareGrant // keyed by "fileID|recipientUserID"
+	now       func() time.Time             // overridable for tests.
 }
 
 func NewMemory() *Memory {
@@ -24,8 +25,13 @@ func NewMemory() *Memory {
 		users:     map[string]*model.User{},
 		usersByID: map[string]*model.User{},
 		files:     map[string]*model.File{},
+		shares:    map[string]*model.ShareGrant{},
 		now:       time.Now,
 	}
+}
+
+func shareKey(fileID, recipientUserID string) string {
+	return fileID + "|" + recipientUserID
 }
 
 // SetClock swaps the clock source; use only from tests.
@@ -121,6 +127,46 @@ func (m *Memory) ListFilesForOwner(userID string) ([]*model.File, error) {
 		}
 	}
 	// Newest first. Stable sort isn't needed; ID collisions can't happen.
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].CreatedAt.After(out[i].CreatedAt) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) CreateShareGrant(s *model.ShareGrant) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := shareKey(s.FileID, s.RecipientUserID)
+	if _, exists := m.shares[k]; exists {
+		return ErrShareExists
+	}
+	m.shares[k] = s
+	return nil
+}
+
+func (m *Memory) GetShareGrant(fileID, recipientUserID string) (*model.ShareGrant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.shares[shareKey(fileID, recipientUserID)]
+	if !ok {
+		return nil, ErrShareNotFound
+	}
+	return s, nil
+}
+
+func (m *Memory) ListSharesForRecipient(userID string) ([]*model.ShareGrant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*model.ShareGrant, 0)
+	for _, s := range m.shares {
+		if s.RecipientUserID == userID {
+			out = append(out, s)
+		}
+	}
 	for i := 0; i < len(out); i++ {
 		for j := i + 1; j < len(out); j++ {
 			if out[j].CreatedAt.After(out[i].CreatedAt) {

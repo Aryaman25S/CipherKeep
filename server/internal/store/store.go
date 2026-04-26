@@ -19,6 +19,8 @@ var (
 	ErrSessionNotFound = errors.New("store: session not found or expired")
 	ErrFileNotFound    = errors.New("store: file not found")
 	ErrFileIDTaken     = errors.New("store: file id already exists")
+	ErrShareExists     = errors.New("store: share already exists for this (file, recipient)")
+	ErrShareNotFound   = errors.New("store: share not found")
 )
 
 // UserStore is the server's persistent state. Implementations must make
@@ -46,8 +48,8 @@ type UserStore interface {
 	DeleteSession(tokenHash []byte) error
 }
 
-// FileStore persists File metadata. The server never sees the file
-// contents; this metadata is opaque ciphertext + signatures.
+// FileStore persists File and ShareGrant metadata. The server never sees
+// the file contents; everything in here is opaque ciphertext + signatures.
 type FileStore interface {
 	// CreateFile atomically inserts a new File. Returns ErrFileIDTaken
 	// if a file with the same ID already exists (collision or replay).
@@ -59,4 +61,15 @@ type FileStore interface {
 	// ListFilesForOwner returns all files owned by the given user, in
 	// reverse-chronological order (newest first).
 	ListFilesForOwner(userID string) ([]*model.File, error)
+
+	// CreateShareGrant atomically records a share. Returns ErrShareExists
+	// if the same (FileID, RecipientUserID) is already shared.
+	CreateShareGrant(s *model.ShareGrant) error
+
+	// GetShareGrant returns the share grant for (file, recipient) if any.
+	GetShareGrant(fileID, recipientUserID string) (*model.ShareGrant, error)
+
+	// ListSharesForRecipient returns all share grants whose recipient is
+	// the given user, newest first.
+	ListSharesForRecipient(userID string) ([]*model.ShareGrant, error)
 }

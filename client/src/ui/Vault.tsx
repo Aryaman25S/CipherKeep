@@ -3,6 +3,7 @@ import type { Session } from "../auth/session";
 import { listVaultFiles } from "../vault/list";
 import { uploadFile } from "../vault/upload";
 import { downloadFile } from "../vault/download";
+import { shareFile } from "../vault/share";
 import type { VaultFileListItem } from "../vault/types";
 
 export function Vault({ session }: { session: Session }) {
@@ -104,24 +105,13 @@ export function Vault({ session }: { session: Session }) {
       {files !== null && files.length > 0 && (
         <ul className="divide-y divide-slate-800 rounded border border-slate-800">
           {files.map((f) => (
-            <li
-              key={f.id}
-              className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
-            >
-              <div className="min-w-0">
-                <div className="truncate font-medium text-slate-200">{f.metadata.filename}</div>
-                <div className="text-[10px] text-slate-500">
-                  {prettyBytes(f.metadata.size)} · {f.metadata.mime || "octet-stream"} ·
-                  uploaded {new Date(f.metadata.uploaded_at).toLocaleString()}
-                </div>
-              </div>
-              <button
-                onClick={() => void handleDownload(f)}
-                className="shrink-0 rounded border border-slate-700 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300 hover:bg-slate-900"
-              >
-                download
-              </button>
-            </li>
+            <FileRow
+              key={`${f.kind}:${f.id}`}
+              file={f}
+              session={session}
+              onDownload={() => void handleDownload(f)}
+              onSharedSuccess={() => void refresh()}
+            />
           ))}
         </ul>
       )}
@@ -132,6 +122,101 @@ export function Vault({ session }: { session: Session }) {
         Ed25519-signed envelope, and your wrapped key — never the file or its name.
       </p>
     </section>
+  );
+}
+
+function FileRow({
+  file,
+  session,
+  onDownload,
+  onSharedSuccess,
+}: {
+  file: VaultFileListItem;
+  session: Session;
+  onDownload: () => void;
+  onSharedSuccess: () => void;
+}) {
+  const [showShare, setShowShare] = useState(false);
+  const [recipient, setRecipient] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  async function submitShare(e: React.FormEvent) {
+    e.preventDefault();
+    setShareError(null);
+    setSharing(true);
+    try {
+      await shareFile(file, recipient.trim(), session);
+      setShowShare(false);
+      setRecipient("");
+      onSharedSuccess();
+    } catch (err) {
+      setShareError(messageFor(err));
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  return (
+    <li className="px-4 py-3 text-xs">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="truncate font-medium text-slate-200">{file.metadata.filename}</span>
+            {file.kind === "shared" && file.sharedBy && (
+              <span className="rounded border border-emerald-700 bg-emerald-900/20 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-emerald-300">
+                shared by {file.sharedBy.username}
+              </span>
+            )}
+          </div>
+          <div className="text-[10px] text-slate-500">
+            {prettyBytes(file.metadata.size)} · {file.metadata.mime || "octet-stream"} ·
+            uploaded {new Date(file.metadata.uploaded_at).toLocaleString()}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {file.kind === "owned" && (
+            <button
+              onClick={() => setShowShare((v) => !v)}
+              className="rounded border border-slate-700 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300 hover:bg-slate-900"
+            >
+              {showShare ? "cancel" : "share"}
+            </button>
+          )}
+          <button
+            onClick={onDownload}
+            className="rounded border border-slate-700 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300 hover:bg-slate-900"
+          >
+            download
+          </button>
+        </div>
+      </div>
+
+      {showShare && (
+        <form onSubmit={submitShare} className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
+            placeholder="recipient username"
+            minLength={3}
+            maxLength={32}
+            pattern="[A-Za-z0-9_.\-]+"
+            required
+            autoFocus
+            className="rounded bg-slate-900 px-2 py-1 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <button
+            type="submit"
+            disabled={sharing}
+            className="rounded bg-emerald-500 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+          >
+            {sharing ? "sharing…" : "send"}
+          </button>
+          {shareError && <span className="text-[10px] text-red-400">{shareError}</span>}
+        </form>
+      )}
+    </li>
   );
 }
 

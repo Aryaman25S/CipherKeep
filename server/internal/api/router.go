@@ -33,6 +33,12 @@ func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	mux.Handle("POST /api/files", auth.RequireSession(users, http.HandlerFunc(h.postFile)))
 	mux.Handle("GET /api/files", auth.RequireSession(users, http.HandlerFunc(h.listFiles)))
 	mux.Handle("GET /api/files/{id}", auth.RequireSession(users, http.HandlerFunc(h.downloadFile)))
+	mux.Handle("POST /api/files/{id}/share", auth.RequireSession(users, http.HandlerFunc(h.postShare)))
+
+	// Public-key lookups: required for sharing (by name) and for verifying
+	// signatures on shared downloads (by id).
+	mux.Handle("GET /api/users/by-name/{username}", auth.RequireSession(users, http.HandlerFunc(h.lookupUserByName)))
+	mux.Handle("GET /api/users/by-id/{id}", auth.RequireSession(users, http.HandlerFunc(h.lookupUserByID)))
 
 	return mux
 }

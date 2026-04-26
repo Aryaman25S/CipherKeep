@@ -306,18 +306,42 @@ const maxFileBytes = 5 << 30       // 5 GiB upper bound; tune later
 const fileIDHexLen = 64            // 32 random bytes -> 64 hex chars
 
 type fileListItem struct {
-	ID                string    `json:"id"`
-	EnvelopeJSON      string    `json:"envelope"`           // base64url of raw bytes
-	Signature         string    `json:"signature"`          // base64url
-	EncryptedMetadata string    `json:"encrypted_metadata"` // duplicated from envelope for client convenience
-	WrappedFKForOwner string    `json:"wrapped_fk_for_owner"`
-	CiphertextHash    string    `json:"ciphertext_hash"`
-	CiphertextSize    int64     `json:"ciphertext_size"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                string         `json:"id"`
+	Kind              string         `json:"kind"` // "owned" or "shared"
+	SharedBy          *publicProfile `json:"shared_by,omitempty"`
+	EnvelopeJSON      string         `json:"envelope"`           // base64url; upload envelope when owned, share envelope when shared
+	Signature         string         `json:"signature"`          // base64url
+	EncryptedMetadata string         `json:"encrypted_metadata"` // duplicated from envelope for client convenience
+	WrappedFK         string         `json:"wrapped_fk"`         // wrapped to the *requester's* pk_enc
+	CiphertextHash    string         `json:"ciphertext_hash"`
+	CiphertextSize    int64          `json:"ciphertext_size"`
+	CreatedAt         time.Time      `json:"created_at"`
 }
 
 type fileListResponse struct {
 	Files []fileListItem `json:"files"`
+}
+
+// publicProfile is the read-only view of a user that other users can see.
+// Used for sharing and for pubkey-lookup. We deliberately do not include
+// any wrapped material, the auth-key hash, or anything tied to the user's
+// session.
+type publicProfile struct {
+	UserID                 string `json:"user_id"`
+	Username               string `json:"username"`
+	PublicSigningKey       string `json:"public_signing_key"`
+	PublicEncKey           string `json:"public_enc_key"`
+	PubkeyBindingSignature string `json:"pubkey_binding_signature"`
+}
+
+func toPublicProfile(u *model.User) *publicProfile {
+	return &publicProfile{
+		UserID:                 u.ID,
+		Username:               u.Username,
+		PublicSigningKey:       b64(u.PublicSigningKey),
+		PublicEncKey:           b64(u.PublicEncKey),
+		PubkeyBindingSignature: b64(u.PubkeyBindingSignature),
+	}
 }
 
 func (h *Handlers) postFile(w http.ResponseWriter, r *http.Request) {
@@ -440,23 +464,57 @@ func (h *Handlers) listFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return
 	}
-	files, err := h.files.ListFilesForOwner(userID)
+	owned, err := h.files.ListFilesForOwner(userID)
 	if err != nil {
-		slog.Error("list files", "err", err)
+		slog.Error("list owned files", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "could not list files")
 		return
 	}
-	out := make([]fileListItem, 0, len(files))
-	for _, f := range files {
+	shared, err := h.files.ListSharesForRecipient(userID)
+	if err != nil {
+		slog.Error("list shared files", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "could not list files")
+		return
+	}
+
+	out := make([]fileListItem, 0, len(owned)+len(shared))
+	for _, f := range owned {
 		out = append(out, fileListItem{
 			ID:                f.ID,
+			Kind:              "owned",
 			EnvelopeJSON:      b64(f.EnvelopeJSON),
 			Signature:         b64(f.Signature),
 			EncryptedMetadata: b64(f.EncryptedMetadata),
-			WrappedFKForOwner: b64(f.WrappedFKForOwner),
+			WrappedFK:         b64(f.WrappedFKForOwner),
 			CiphertextHash:    b64(f.CiphertextHash),
 			CiphertextSize:    f.CiphertextSize,
 			CreatedAt:         f.CreatedAt,
+		})
+	}
+	for _, s := range shared {
+		// Resolve the underlying file for ciphertext_hash / size; the share
+		// envelope already commits to those values, so the values here are
+		// just convenience for the UI to render before any blob fetch.
+		f, err := h.files.GetFile(s.FileID)
+		if err != nil {
+			// File deleted out from under the share — skip.
+			continue
+		}
+		var sharedBy *publicProfile
+		if granter, err := h.users.GetUserByID(s.GranterUserID); err == nil {
+			sharedBy = toPublicProfile(granter)
+		}
+		out = append(out, fileListItem{
+			ID:                s.FileID,
+			Kind:              "shared",
+			SharedBy:          sharedBy,
+			EnvelopeJSON:      b64(s.EnvelopeJSON),
+			Signature:         b64(s.Signature),
+			EncryptedMetadata: b64(s.EncryptedMetadata),
+			WrappedFK:         b64(s.WrappedFKForRecipient),
+			CiphertextHash:    b64(f.CiphertextHash),
+			CiphertextSize:    f.CiphertextSize,
+			CreatedAt:         s.CreatedAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, fileListResponse{Files: out})
@@ -478,11 +536,25 @@ func (h *Handlers) downloadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such file")
 		return
 	}
-	if f.OwnerUserID != userID {
-		// 404 instead of 403: don't reveal whether the file exists to a
-		// non-owner. M5 will broaden this to "owner OR has share".
-		writeError(w, http.StatusNotFound, "not_found", "no such file")
-		return
+
+	// Pick the envelope + signature appropriate for the requester. Owners
+	// get the original upload envelope (signed by themselves). Recipients
+	// of a share get the share envelope (signed by the granter).
+	var envelopeJSON, signature []byte
+	switch {
+	case f.OwnerUserID == userID:
+		envelopeJSON = f.EnvelopeJSON
+		signature = f.Signature
+	default:
+		s, err := h.files.GetShareGrant(id, userID)
+		if err != nil {
+			// 404 instead of 403: do not reveal whether the file exists to
+			// a non-recipient.
+			writeError(w, http.StatusNotFound, "not_found", "no such file")
+			return
+		}
+		envelopeJSON = s.EnvelopeJSON
+		signature = s.Signature
 	}
 
 	rc, err := h.blobs.Get(r.Context(), f.BlobKey)
@@ -495,13 +567,162 @@ func (h *Handlers) downloadFile(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", itoa(f.CiphertextSize))
-	w.Header().Set(headerEnvelope, b64(f.EnvelopeJSON))
-	w.Header().Set(headerSignature, b64(f.Signature))
+	w.Header().Set(headerEnvelope, b64(envelopeJSON))
+	w.Header().Set(headerSignature, b64(signature))
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, rc); err != nil {
-		// Connection probably dropped mid-transfer; nothing useful to send.
 		slog.Warn("download stream", "err", err, "file_id", id)
 	}
+}
+
+// -------- /api/users: public-key lookup -------------------------------
+
+func (h *Handlers) lookupUserByName(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.UserIDFromContext(r.Context()); !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	username := r.PathValue("username")
+	if !usernameRe.MatchString(username) {
+		writeError(w, http.StatusBadRequest, "invalid_username", "invalid username")
+		return
+	}
+	u, err := h.users.GetUserByUsername(username)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such user")
+		return
+	}
+	writeJSON(w, http.StatusOK, toPublicProfile(u))
+}
+
+func (h *Handlers) lookupUserByID(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.UserIDFromContext(r.Context()); !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	id := r.PathValue("id")
+	if !validHexID(id) {
+		writeError(w, http.StatusBadRequest, "bad_user_id", "user_id must be 32-byte hex")
+		return
+	}
+	u, err := h.users.GetUserByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such user")
+		return
+	}
+	writeJSON(w, http.StatusOK, toPublicProfile(u))
+}
+
+// -------- /api/files/{id}/share: record a share grant -----------------
+
+func (h *Handlers) postShare(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	urlFileID := r.PathValue("id")
+	if !validHexID(urlFileID) {
+		writeError(w, http.StatusBadRequest, "bad_file_id", "file id must be 32-byte hex")
+		return
+	}
+
+	envBytes, err := b64Decode(r.Header.Get(headerEnvelope))
+	if err != nil || len(envBytes) == 0 || len(envBytes) > maxEnvelopeBytes {
+		writeError(w, http.StatusBadRequest, "bad_envelope", "envelope header missing or malformed")
+		return
+	}
+	sigBytes, err := b64Decode(r.Header.Get(headerSignature))
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		writeError(w, http.StatusBadRequest, "bad_signature", "signature header missing or malformed")
+		return
+	}
+
+	var env model.ShareEnvelope
+	if err := json.Unmarshal(envBytes, &env); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_envelope", "envelope is not JSON")
+		return
+	}
+	if env.Version != 1 || env.Type != "share" {
+		writeError(w, http.StatusBadRequest, "bad_envelope", "unsupported envelope version or type")
+		return
+	}
+	if env.FileID != urlFileID {
+		writeError(w, http.StatusBadRequest, "file_id_mismatch", "envelope file_id disagrees with URL")
+		return
+	}
+	if env.Granter != userID {
+		writeError(w, http.StatusForbidden, "granter_mismatch", "only the session user may grant their own files")
+		return
+	}
+	if env.Recipient == userID {
+		writeError(w, http.StatusBadRequest, "self_share", "cannot share a file with yourself")
+		return
+	}
+	if !validHexID(env.Recipient) {
+		writeError(w, http.StatusBadRequest, "bad_recipient", "recipient must be a 32-byte hex user_id")
+		return
+	}
+
+	encMeta, err := b64Decode(env.EncryptedMetadata)
+	if err != nil || len(encMeta) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_envelope", "encrypted_metadata missing or invalid")
+		return
+	}
+	wrappedFK, err := b64Decode(env.WrappedFKForRecipient)
+	if err != nil || len(wrappedFK) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_envelope", "wrapped_fk_for_recipient missing or invalid")
+		return
+	}
+
+	// File must exist and be owned by the granter.
+	f, err := h.files.GetFile(env.FileID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such file")
+		return
+	}
+	if f.OwnerUserID != userID {
+		writeError(w, http.StatusForbidden, "not_owner", "only the file's owner may share it")
+		return
+	}
+
+	// Recipient must exist.
+	if _, err := h.users.GetUserByID(env.Recipient); err != nil {
+		writeError(w, http.StatusNotFound, "recipient_not_found", "no such recipient")
+		return
+	}
+
+	// Verify signature under the granter's pk_sig.
+	granter, err := h.users.GetUserByID(userID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	if !ed25519.Verify(ed25519.PublicKey(granter.PublicSigningKey), envBytes, sigBytes) {
+		writeError(w, http.StatusBadRequest, "bad_signature", "share envelope signature does not verify")
+		return
+	}
+
+	g := &model.ShareGrant{
+		FileID:                env.FileID,
+		GranterUserID:         userID,
+		RecipientUserID:       env.Recipient,
+		EnvelopeJSON:          envBytes,
+		Signature:             sigBytes,
+		EncryptedMetadata:     encMeta,
+		WrappedFKForRecipient: wrappedFK,
+		CreatedAt:             h.now().UTC(),
+	}
+	if err := h.files.CreateShareGrant(g); err != nil {
+		if errors.Is(err, store.ErrShareExists) {
+			writeError(w, http.StatusConflict, "share_exists", "this file is already shared with that user")
+			return
+		}
+		slog.Error("create share grant", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "could not create share grant")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 }
 
 var hexIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

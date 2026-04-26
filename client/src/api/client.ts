@@ -75,3 +75,13 @@ export interface MeResponse {
   public_signing_key: string;
   public_enc_key: string;
 }
+
+// ---- Public-profile lookup (sharing) -------------------------------------
+
+export interface PublicProfile {
+  user_id: string;
+  username: string;
+  public_signing_key: string;
+  public_enc_key: string;
+  pubkey_binding_signature: string;
+}

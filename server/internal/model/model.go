@@ -66,3 +66,34 @@ type FileEnvelope struct {
 	CiphertextHash    string `json:"ciphertext_hash"`      // base64url, 32 bytes
 	CiphertextSize    int64  `json:"ciphertext_size"`
 }
+
+// ShareGrant records that a user (the granter, always the file's owner in
+// M5) has wrapped the file's FK to another user's pk_enc. The grant carries
+// its own signed envelope so the recipient can re-verify the share record's
+// integrity later, including against an audit-log inclusion proof (M6).
+type ShareGrant struct {
+	FileID                string    // matches a File.ID
+	GranterUserID         string    // signer of EnvelopeJSON
+	RecipientUserID       string    // bearer of WrappedFKForRecipient
+	EnvelopeJSON          []byte    // canonical-JSON share envelope
+	Signature             []byte    // Ed25519 sig over EnvelopeJSON under granter's pk_sig
+	EncryptedMetadata     []byte    // mirrors the file's metadata blob; lifted out for indexing
+	WrappedFKForRecipient []byte    // X25519 sealed-box ciphertext: FK wrapped to recipient's pk_enc
+	CreatedAt             time.Time // UTC
+}
+
+// ShareEnvelope is the canonical-JSON shape inside ShareGrant.EnvelopeJSON.
+// Identical layout philosophy to FileEnvelope: client builds bytes, signs
+// bytes, server stores the bytes and verifies signature against them.
+type ShareEnvelope struct {
+	Version               int    `json:"v"`
+	Type                  string `json:"type"`
+	FileID                string `json:"file_id"`
+	Granter               string `json:"granter"`
+	Recipient             string `json:"recipient"`
+	EncryptedMetadata     string `json:"encrypted_metadata"`     // base64url; same bytes as in the file's upload envelope
+	WrappedFKForRecipient string `json:"wrapped_fk_for_recipient"` // base64url
+	CiphertextHash        string `json:"ciphertext_hash"`        // base64url, 32 bytes
+	CiphertextSize        int64  `json:"ciphertext_size"`
+	GrantedAt             string `json:"granted_at"`             // RFC3339 UTC
+}
