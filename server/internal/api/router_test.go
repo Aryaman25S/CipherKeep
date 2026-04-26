@@ -11,12 +11,14 @@ import (
 	"testing"
 
 	"github.com/aryaman/cipherkeep/server/internal/auth"
+	"github.com/aryaman/cipherkeep/server/internal/blob"
 	"github.com/aryaman/cipherkeep/server/internal/config"
 	"github.com/aryaman/cipherkeep/server/internal/store"
 )
 
-// testRouter builds a fully-wired router with an in-memory store and a
-// freshly-generated auth secret.
+// testRouter builds a fully-wired router with an in-memory store, a
+// freshly-generated auth secret, and a fresh filesystem-backed blob store
+// rooted in the test's TempDir.
 func testRouter(t *testing.T) (http.Handler, *auth.Server, *store.Memory) {
 	t.Helper()
 	cfg := &config.Config{Env: "test"}
@@ -25,7 +27,11 @@ func testRouter(t *testing.T) (http.Handler, *auth.Server, *store.Memory) {
 		t.Fatalf("auth: %v", err)
 	}
 	users := store.NewMemory()
-	h := NewHandlers(cfg, authS, users)
+	blobs, err := blob.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatalf("blob: %v", err)
+	}
+	h := NewHandlers(cfg, authS, users, users, blobs)
 	return NewRouter(h, users), authS, users
 }
 

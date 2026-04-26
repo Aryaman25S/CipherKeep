@@ -29,5 +29,10 @@ func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	// Session-protected endpoints.
 	mux.Handle("GET /api/me", auth.RequireSession(users, http.HandlerFunc(h.getMe)))
 
+	// Vault: every endpoint requires a valid session bearer.
+	mux.Handle("POST /api/files", auth.RequireSession(users, http.HandlerFunc(h.postFile)))
+	mux.Handle("GET /api/files", auth.RequireSession(users, http.HandlerFunc(h.listFiles)))
+	mux.Handle("GET /api/files/{id}", auth.RequireSession(users, http.HandlerFunc(h.downloadFile)))
+
 	return mux
 }

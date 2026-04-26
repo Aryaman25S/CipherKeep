@@ -23,6 +23,11 @@ type Config struct {
 	// required; missing material is fatal.
 	AuthKeyPath string
 	AuthKeyHex  string
+
+	// BlobPath is the directory where the filesystem-backed blob store
+	// keeps ciphertexts. Production deploys swap to S3 / MinIO at the same
+	// abstraction layer.
+	BlobPath string
 }
 
 func Load() (*Config, error) {
@@ -36,6 +41,7 @@ func Load() (*Config, error) {
 		S3SecretKey:    os.Getenv("CIPHERKEEP_S3_SECRET_KEY"),
 		AuthKeyPath: envOr("CIPHERKEEP_AUTH_KEY_PATH", "./var/auth-key.hex"),
 		AuthKeyHex:  os.Getenv("CIPHERKEEP_AUTH_KEY"),
+		BlobPath:    envOr("CIPHERKEEP_BLOB_PATH", "./var/blobs"),
 	}
 	if c.Env == "prod" {
 		missing := []string{}

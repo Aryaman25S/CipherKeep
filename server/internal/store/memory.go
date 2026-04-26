@@ -8,13 +8,14 @@ import (
 	"github.com/aryaman/cipherkeep/server/internal/model"
 )
 
-// Memory is a concurrency-safe in-memory UserStore suitable for dev and tests.
-// Not durable. Postgres-backed implementation lands with M4.
+// Memory is a concurrency-safe in-memory UserStore + FileStore suitable for
+// dev and tests. Not durable. Postgres-backed implementation lands later.
 type Memory struct {
 	mu        sync.Mutex
 	users     map[string]*model.User // keyed by username
 	usersByID map[string]*model.User // keyed by ID
 	sessions  []*model.Session       // linear scan; fine for dev.
+	files     map[string]*model.File // keyed by file ID
 	now       func() time.Time       // overridable for tests.
 }
 
@@ -22,6 +23,7 @@ func NewMemory() *Memory {
 	return &Memory{
 		users:     map[string]*model.User{},
 		usersByID: map[string]*model.User{},
+		files:     map[string]*model.File{},
 		now:       time.Now,
 	}
 }
@@ -87,6 +89,46 @@ func (m *Memory) GetSession(tokenHash []byte) (*model.Session, error) {
 		}
 	}
 	return nil, ErrSessionNotFound
+}
+
+func (m *Memory) CreateFile(f *model.File) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.files[f.ID]; exists {
+		return ErrFileIDTaken
+	}
+	m.files[f.ID] = f
+	return nil
+}
+
+func (m *Memory) GetFile(id string) (*model.File, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.files[id]
+	if !ok {
+		return nil, ErrFileNotFound
+	}
+	return f, nil
+}
+
+func (m *Memory) ListFilesForOwner(userID string) ([]*model.File, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*model.File, 0)
+	for _, f := range m.files {
+		if f.OwnerUserID == userID {
+			out = append(out, f)
+		}
+	}
+	// Newest first. Stable sort isn't needed; ID collisions can't happen.
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].CreatedAt.After(out[i].CreatedAt) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out, nil
 }
 
 func (m *Memory) DeleteSession(tokenHash []byte) error {

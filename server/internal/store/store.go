@@ -17,6 +17,8 @@ var (
 	ErrUserNotFound    = errors.New("store: user not found")
 	ErrUsernameTaken   = errors.New("store: username already taken")
 	ErrSessionNotFound = errors.New("store: session not found or expired")
+	ErrFileNotFound    = errors.New("store: file not found")
+	ErrFileIDTaken     = errors.New("store: file id already exists")
 )
 
 // UserStore is the server's persistent state. Implementations must make
@@ -42,4 +44,19 @@ type UserStore interface {
 
 	// DeleteSession removes a session. Idempotent.
 	DeleteSession(tokenHash []byte) error
+}
+
+// FileStore persists File metadata. The server never sees the file
+// contents; this metadata is opaque ciphertext + signatures.
+type FileStore interface {
+	// CreateFile atomically inserts a new File. Returns ErrFileIDTaken
+	// if a file with the same ID already exists (collision or replay).
+	CreateFile(f *model.File) error
+
+	// GetFile returns a File by its ID, or ErrFileNotFound.
+	GetFile(id string) (*model.File, error)
+
+	// ListFilesForOwner returns all files owned by the given user, in
+	// reverse-chronological order (newest first).
+	ListFilesForOwner(userID string) ([]*model.File, error)
 }

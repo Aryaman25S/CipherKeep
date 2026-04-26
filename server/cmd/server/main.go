@@ -12,6 +12,7 @@ import (
 
 	"github.com/aryaman/cipherkeep/server/internal/api"
 	"github.com/aryaman/cipherkeep/server/internal/auth"
+	"github.com/aryaman/cipherkeep/server/internal/blob"
 	"github.com/aryaman/cipherkeep/server/internal/config"
 	"github.com/aryaman/cipherkeep/server/internal/store"
 )
@@ -37,8 +38,15 @@ func main() {
 	}
 	logger.Info("auth ready")
 
+	blobs, err := blob.NewFilesystem(cfg.BlobPath)
+	if err != nil {
+		logger.Error("blob bootstrap", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("blob store ready", "path", cfg.BlobPath)
+
 	users := store.NewMemory()
-	handlers := api.NewHandlers(cfg, authS, users)
+	handlers := api.NewHandlers(cfg, authS, users, users, blobs)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
