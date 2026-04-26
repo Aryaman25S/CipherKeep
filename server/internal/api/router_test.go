@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/aryaman/cipherkeep/server/internal/audit"
 	"github.com/aryaman/cipherkeep/server/internal/auth"
 	"github.com/aryaman/cipherkeep/server/internal/blob"
 	"github.com/aryaman/cipherkeep/server/internal/config"
@@ -31,7 +32,12 @@ func testRouter(t *testing.T) (http.Handler, *auth.Server, *store.Memory) {
 	if err != nil {
 		t.Fatalf("blob: %v", err)
 	}
-	h := NewHandlers(cfg, authS, users, users, blobs)
+	auditSigner, err := audit.NewSigner(audit.SignerConfig{Generate: true})
+	if err != nil {
+		t.Fatalf("audit signer: %v", err)
+	}
+	auditLog := audit.NewLog(auditSigner)
+	h := NewHandlers(cfg, authS, users, users, blobs, auditLog)
 	return NewRouter(h, users), authS, users
 }
 

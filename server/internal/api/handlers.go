@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/aryaman/cipherkeep/server/internal/audit"
 	"github.com/aryaman/cipherkeep/server/internal/auth"
 	"github.com/aryaman/cipherkeep/server/internal/blob"
 	"github.com/aryaman/cipherkeep/server/internal/config"
@@ -25,16 +26,29 @@ import (
 // running server; safe for concurrent use across goroutines because each
 // dependency is internally synchronized.
 type Handlers struct {
-	cfg   *config.Config
-	authS *auth.Server
-	users store.UserStore
-	files store.FileStore
-	blobs blob.Store
-	now   func() time.Time
+	cfg      *config.Config
+	authS    *auth.Server
+	users    store.UserStore
+	files    store.FileStore
+	blobs    blob.Store
+	auditLog *audit.Log
+	now      func() time.Time
 }
 
-func NewHandlers(cfg *config.Config, authS *auth.Server, users store.UserStore, files store.FileStore, blobs blob.Store) *Handlers {
-	return &Handlers{cfg: cfg, authS: authS, users: users, files: files, blobs: blobs, now: time.Now}
+func NewHandlers(cfg *config.Config, authS *auth.Server, users store.UserStore, files store.FileStore, blobs blob.Store, auditLog *audit.Log) *Handlers {
+	return &Handlers{cfg: cfg, authS: authS, users: users, files: files, blobs: blobs, auditLog: auditLog, now: time.Now}
+}
+
+// HexBytes is a tiny helper exposed for cmd/server's startup log; we hex-
+// encode the audit-log pubkey on boot so an operator can pin it.
+func HexBytes(b []byte) string {
+	const hex = "0123456789abcdef"
+	out := make([]byte, len(b)*2)
+	for i, x := range b {
+		out[i*2] = hex[x>>4]
+		out[i*2+1] = hex[x&0x0f]
+	}
+	return string(out)
 }
 
 // -------- request & response envelopes ---------------------------------
@@ -182,6 +196,13 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 		slog.Error("finalize registration", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "could not create user")
 		return
+	}
+	if err := h.auditUserRegistered(u); err != nil {
+		// User is already in the store. Failing-open here keeps the user
+		// addressable but means the audit log is missing an entry — log
+		// loudly so an operator notices. M6+ will swap in a transactional
+		// store and roll back on audit failure.
+		slog.Error("audit user_registered", "err", err, "user_id", u.ID)
 	}
 	writeJSON(w, http.StatusOK, registerResponse{UserID: u.ID})
 }
@@ -454,6 +475,9 @@ func (h *Handlers) postFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not create file")
 		return
 	}
+	if err := h.auditFileUploaded(f); err != nil {
+		slog.Error("audit file_uploaded", "err", err, "file_id", f.ID)
+	}
 
 	writeJSON(w, http.StatusCreated, map[string]string{"file_id": f.ID})
 }
@@ -613,6 +637,194 @@ func (h *Handlers) lookupUserByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toPublicProfile(u))
 }
 
+// -------- audit-entry construction helpers ----------------------------
+//
+// Each write handler that should produce an audit-log leaf calls one of
+// these to build the canonical-JSON entry bytes, then hands them to
+// h.auditLog.Append. The append is intentionally inside the request flow:
+// a user registration or file upload that fails to log isn't visible in
+// the audit log either, so a missing entry is itself diagnosable.
+
+func (h *Handlers) auditUserRegistered(u *model.User) error {
+	payload := model.AuditPayloadUserRegistered{
+		V:                      1,
+		Type:                   model.AuditTypeUserRegistered,
+		Timestamp:              h.now().UTC().Format(time.RFC3339Nano),
+		UserID:                 u.ID,
+		Username:               u.Username,
+		PublicSigningKey:       b64(u.PublicSigningKey),
+		PublicEncKey:           b64(u.PublicEncKey),
+		PubkeyBindingSignature: b64(u.PubkeyBindingSignature),
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = h.auditLog.Append(bytes)
+	return err
+}
+
+func (h *Handlers) auditFileUploaded(f *model.File) error {
+	payload := model.AuditPayloadFileUploaded{
+		V:                 1,
+		Type:              model.AuditTypeFileUploaded,
+		Timestamp:         h.now().UTC().Format(time.RFC3339Nano),
+		OwnerUserID:       f.OwnerUserID,
+		FileID:            f.ID,
+		CiphertextHash:    b64(f.CiphertextHash),
+		CiphertextSize:    f.CiphertextSize,
+		EncryptedMetadata: b64(f.EncryptedMetadata),
+		UploadEnvelope:    b64(f.EnvelopeJSON),
+		UploadSignature:   b64(f.Signature),
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = h.auditLog.Append(bytes)
+	return err
+}
+
+func (h *Handlers) auditFileShared(g *model.ShareGrant) error {
+	payload := model.AuditPayloadFileShared{
+		V:               1,
+		Type:            model.AuditTypeFileShared,
+		Timestamp:       h.now().UTC().Format(time.RFC3339Nano),
+		FileID:          g.FileID,
+		GranterUserID:   g.GranterUserID,
+		RecipientUserID: g.RecipientUserID,
+		ShareEnvelope:   b64(g.EnvelopeJSON),
+		ShareSignature:  b64(g.Signature),
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = h.auditLog.Append(bytes)
+	return err
+}
+
+// -------- /api/audit/* : public verification surface ------------------
+
+type auditPubkeyResponse struct {
+	PublicKey string `json:"public_key"` // base64url Ed25519 pubkey
+}
+
+type signedSTHResponse struct {
+	STH       string `json:"sth"`       // base64url canonical-JSON bytes
+	Signature string `json:"signature"` // base64url Ed25519 signature
+}
+
+type inclusionProofResponse struct {
+	LeafIndex int      `json:"leaf_index"`
+	TreeSize  int      `json:"tree_size"`
+	Path      []string `json:"path"` // base64url 32-byte sibling hashes, leaf-up
+}
+
+type consistencyProofResponse struct {
+	From int      `json:"from"`
+	To   int      `json:"to"`
+	Path []string `json:"path"` // base64url 32-byte sibling hashes
+}
+
+func (h *Handlers) getAuditPubkey(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, auditPubkeyResponse{PublicKey: b64(h.auditLog.PublicKey())})
+}
+
+func (h *Handlers) getAuditSTH(w http.ResponseWriter, _ *http.Request) {
+	bytes, sig, err := h.auditLog.SnapshotSTH()
+	if err != nil {
+		slog.Error("audit sth", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "could not produce STH")
+		return
+	}
+	writeJSON(w, http.StatusOK, signedSTHResponse{STH: b64(bytes), Signature: b64(sig)})
+}
+
+func (h *Handlers) getInclusionProof(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	leafHashB64 := q.Get("leaf_hash")
+	leafHashBytes, err := b64Decode(leafHashB64)
+	if err != nil || len(leafHashBytes) != 32 {
+		writeError(w, http.StatusBadRequest, "bad_leaf_hash", "leaf_hash must be base64url 32 bytes")
+		return
+	}
+	treeSize, err := atoiPositive(q.Get("tree_size"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_tree_size", "tree_size must be a positive integer")
+		return
+	}
+	idx := h.auditLog.LookupByHash(leafHashBytes)
+	if idx < 0 {
+		writeError(w, http.StatusNotFound, "leaf_not_found", "no leaf with that hash")
+		return
+	}
+	if idx >= treeSize {
+		writeError(w, http.StatusBadRequest, "leaf_not_in_tree", "leaf was appended after the requested tree size")
+		return
+	}
+	path, err := h.auditLog.GetInclusionProof(idx, treeSize)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, inclusionProofResponse{
+		LeafIndex: idx,
+		TreeSize:  treeSize,
+		Path:      bytesToB64Slice(path),
+	})
+}
+
+func (h *Handlers) getConsistencyProof(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, err := atoiPositive(q.Get("from"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_from", "from must be a positive integer")
+		return
+	}
+	to, err := atoiPositive(q.Get("to"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_to", "to must be a positive integer")
+		return
+	}
+	path, err := h.auditLog.GetConsistencyProof(from, to)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, consistencyProofResponse{
+		From: from, To: to, Path: bytesToB64Slice(path),
+	})
+}
+
+func bytesToB64Slice(bs [][]byte) []string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = b64(b)
+	}
+	return out
+}
+
+func atoiPositive(s string) (int, error) {
+	if s == "" {
+		return 0, errors.New("empty")
+	}
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, errors.New("non-digit")
+		}
+		n = n*10 + int(c-'0')
+		if n > (1 << 30) {
+			return 0, errors.New("too large")
+		}
+	}
+	if n <= 0 {
+		return 0, errors.New("non-positive")
+	}
+	return n, nil
+}
+
 // -------- /api/files/{id}/share: record a share grant -----------------
 
 func (h *Handlers) postShare(w http.ResponseWriter, r *http.Request) {
@@ -721,6 +933,9 @@ func (h *Handlers) postShare(w http.ResponseWriter, r *http.Request) {
 		slog.Error("create share grant", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "could not create share grant")
 		return
+	}
+	if err := h.auditFileShared(g); err != nil {
+		slog.Error("audit file_shared", "err", err, "file_id", g.FileID)
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 }

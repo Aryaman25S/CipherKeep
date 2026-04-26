@@ -28,6 +28,13 @@ type Config struct {
 	// keeps ciphertexts. Production deploys swap to S3 / MinIO at the same
 	// abstraction layer.
 	BlobPath string
+
+	// Audit-log signing key (Ed25519 seed). Same dev-vs-prod story as the
+	// auth secret: dev generates and persists, prod demands env-supplied
+	// material. Rotating this key invalidates every previously-published
+	// STH; clients pinning the old pubkey will refuse the new signatures.
+	AuditKeyPath string
+	AuditKeyHex  string
 }
 
 func Load() (*Config, error) {
@@ -39,9 +46,11 @@ func Load() (*Config, error) {
 		S3Bucket:       envOr("CIPHERKEEP_S3_BUCKET", "cipherkeep-blobs"),
 		S3AccessKey:    os.Getenv("CIPHERKEEP_S3_ACCESS_KEY"),
 		S3SecretKey:    os.Getenv("CIPHERKEEP_S3_SECRET_KEY"),
-		AuthKeyPath: envOr("CIPHERKEEP_AUTH_KEY_PATH", "./var/auth-key.hex"),
-		AuthKeyHex:  os.Getenv("CIPHERKEEP_AUTH_KEY"),
-		BlobPath:    envOr("CIPHERKEEP_BLOB_PATH", "./var/blobs"),
+		AuthKeyPath:  envOr("CIPHERKEEP_AUTH_KEY_PATH", "./var/auth-key.hex"),
+		AuthKeyHex:   os.Getenv("CIPHERKEEP_AUTH_KEY"),
+		BlobPath:     envOr("CIPHERKEEP_BLOB_PATH", "./var/blobs"),
+		AuditKeyPath: envOr("CIPHERKEEP_AUDIT_KEY_PATH", "./var/audit-key.hex"),
+		AuditKeyHex:  os.Getenv("CIPHERKEEP_AUDIT_KEY"),
 	}
 	if c.Env == "prod" {
 		missing := []string{}
@@ -56,6 +65,9 @@ func Load() (*Config, error) {
 		}
 		if c.AuthKeyHex == "" {
 			missing = append(missing, "CIPHERKEEP_AUTH_KEY")
+		}
+		if c.AuditKeyHex == "" {
+			missing = append(missing, "CIPHERKEEP_AUDIT_KEY")
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("prod mode requires: %s", strings.Join(missing, ", "))

@@ -9,6 +9,8 @@ build/
 server/bin/
 server/cipherkeep-server
 server/cipherkeep-audit
+server/audit
+server/server
 
 # Environment
 .env

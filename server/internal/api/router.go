@@ -40,5 +40,12 @@ func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	mux.Handle("GET /api/users/by-name/{username}", auth.RequireSession(users, http.HandlerFunc(h.lookupUserByName)))
 	mux.Handle("GET /api/users/by-id/{id}", auth.RequireSession(users, http.HandlerFunc(h.lookupUserByID)))
 
+	// Audit log surface. All endpoints are public (no session required) so
+	// any third party can verify the published log against pinned pubkeys.
+	mux.HandleFunc("GET /api/audit/pubkey", h.getAuditPubkey)
+	mux.HandleFunc("GET /api/audit/sth", h.getAuditSTH)
+	mux.HandleFunc("GET /api/audit/proof/inclusion", h.getInclusionProof)
+	mux.HandleFunc("GET /api/audit/proof/consistency", h.getConsistencyProof)
+
 	return mux
 }

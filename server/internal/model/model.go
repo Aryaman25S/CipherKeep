@@ -97,3 +97,75 @@ type ShareEnvelope struct {
 	CiphertextSize        int64  `json:"ciphertext_size"`
 	GrantedAt             string `json:"granted_at"`             // RFC3339 UTC
 }
+
+// AuditEntry is what gets serialized into a leaf of the audit log.
+// The server is the *only* author — all entries are produced from
+// already-validated state at the time of the action. Clients verify
+// inclusion proofs against the published Signed Tree Heads rather than
+// re-checking entry contents.
+//
+// EntryBytes is the canonical-JSON byte representation; the leaf hash
+// is SHA-256(0x00 || EntryBytes).
+type AuditEntry struct {
+	LeafIndex int       // server-assigned index when the entry was appended.
+	LeafHash  []byte    // 32-byte SHA-256 of the leaf-prefixed bytes.
+	Bytes     []byte    // canonical-JSON bytes that were hashed.
+	CreatedAt time.Time // server clock at append.
+}
+
+// Per-type entry payloads. Marshalled by Go's json (deterministic field
+// order via struct declaration) into the bytes that get hashed. These
+// types live in model/ rather than audit/ so handlers can reach for them
+// without taking a circular dependency.
+
+const (
+	AuditTypeUserRegistered = "user_registered"
+	AuditTypeFileUploaded   = "file_uploaded"
+	AuditTypeFileShared     = "file_shared"
+)
+
+type AuditPayloadUserRegistered struct {
+	V                      int    `json:"v"`
+	Type                   string `json:"type"`
+	Timestamp              string `json:"timestamp"`
+	UserID                 string `json:"user_id"`
+	Username               string `json:"username"`
+	PublicSigningKey       string `json:"public_signing_key"`       // base64url
+	PublicEncKey           string `json:"public_enc_key"`           // base64url
+	PubkeyBindingSignature string `json:"pubkey_binding_signature"` // base64url
+}
+
+type AuditPayloadFileUploaded struct {
+	V                 int    `json:"v"`
+	Type              string `json:"type"`
+	Timestamp         string `json:"timestamp"`
+	OwnerUserID       string `json:"owner_user_id"`
+	FileID            string `json:"file_id"`
+	CiphertextHash    string `json:"ciphertext_hash"`    // base64url
+	CiphertextSize    int64  `json:"ciphertext_size"`
+	EncryptedMetadata string `json:"encrypted_metadata"` // base64url; opaque to verifiers
+	UploadEnvelope    string `json:"upload_envelope"`    // base64url of the signed envelope bytes
+	UploadSignature   string `json:"upload_signature"`   // base64url Ed25519 sig
+}
+
+type AuditPayloadFileShared struct {
+	V               int    `json:"v"`
+	Type            string `json:"type"`
+	Timestamp       string `json:"timestamp"`
+	FileID          string `json:"file_id"`
+	GranterUserID   string `json:"granter_user_id"`
+	RecipientUserID string `json:"recipient_user_id"`
+	ShareEnvelope   string `json:"share_envelope"`   // base64url of the signed envelope bytes
+	ShareSignature  string `json:"share_signature"`  // base64url Ed25519 sig
+}
+
+// SignedTreeHead is what the server publishes via /api/audit/sth. Bytes is
+// the canonical-JSON byte representation that was actually signed; the
+// client verifies the signature against those bytes and only then trusts
+// the parsed fields. Same byte-preserving pattern as FileEnvelope.
+type SignedTreeHead struct {
+	TreeSize  int       `json:"tree_size"`
+	RootHash  string    `json:"root_hash"` // base64url, 32 bytes
+	Timestamp string    `json:"timestamp"` // RFC3339 UTC
+	Version   int       `json:"v"`         // = 1
+}

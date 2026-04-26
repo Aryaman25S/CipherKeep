@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aryaman/cipherkeep/server/internal/api"
+	"github.com/aryaman/cipherkeep/server/internal/audit"
 	"github.com/aryaman/cipherkeep/server/internal/auth"
 	"github.com/aryaman/cipherkeep/server/internal/blob"
 	"github.com/aryaman/cipherkeep/server/internal/config"
@@ -45,8 +46,20 @@ func main() {
 	}
 	logger.Info("blob store ready", "path", cfg.BlobPath)
 
+	auditSigner, err := audit.NewSigner(audit.SignerConfig{
+		KeyPath:        cfg.AuditKeyPath,
+		KeyMaterialHex: cfg.AuditKeyHex,
+		Generate:       cfg.Env != "prod",
+	})
+	if err != nil {
+		logger.Error("audit signer bootstrap", "err", err)
+		os.Exit(1)
+	}
+	auditLog := audit.NewLog(auditSigner)
+	logger.Info("audit log ready", "audit_pubkey_hex", api.HexBytes(auditLog.PublicKey()))
+
 	users := store.NewMemory()
-	handlers := api.NewHandlers(cfg, authS, users, users, blobs)
+	handlers := api.NewHandlers(cfg, authS, users, users, blobs, auditLog)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
