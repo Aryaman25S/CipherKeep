@@ -43,7 +43,7 @@ export {
 } from "./keywrap";
 export type { KeyWrapKeypair } from "./keywrap";
 export { canonicalize } from "./jcs";
-export { leafHash, nodeHash, verifyInclusionProof } from "./merkle";
+export { leafHash, nodeHash, verifyInclusionProof, verifyConsistencyProof } from "./merkle";
 export {
   concatBytes,
   bytesEqual,

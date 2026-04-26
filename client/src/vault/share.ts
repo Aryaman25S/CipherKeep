@@ -111,4 +111,18 @@ export async function shareFile(
     }
     throw new APIError(r.status, code, message);
   }
+  // Verify the share record was appended to the audit log.
+  try {
+    const body = (await r.json()) as { audit?: { leaf_index: number; entry: string } };
+    if (body.audit) {
+      const { verifyAppendedEntry } = await import("../audit");
+      try {
+        await verifyAppendedEntry(body.audit);
+      } catch {
+        /* tamper status set */
+      }
+    }
+  } catch {
+    /* server returned no JSON body — pre-M7 response shape, skip */
+  }
 }

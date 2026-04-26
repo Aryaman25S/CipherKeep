@@ -65,3 +65,56 @@ export async function verifyInclusionProof(
   if (fn !== 0) return false; // Proof was too short for this leaf/tree size.
   return bytesEqual(r, root);
 }
+
+// Verify an RFC 6962 §2.1.4 consistency proof. Returns true iff `proof`
+// proves that a tree with `oldRoot` and `oldSize` leaves is a strict
+// prefix of a tree with `newRoot` and `newSize` leaves. Mirrors the Go
+// implementation byte-for-byte; the two MUST agree on every input.
+export async function verifyConsistencyProof(
+  oldSize: number,
+  newSize: number,
+  oldRoot: Uint8Array,
+  newRoot: Uint8Array,
+  proof: Uint8Array[],
+): Promise<boolean> {
+  if (!Number.isInteger(oldSize) || !Number.isInteger(newSize)) return false;
+  if (oldSize < 0 || newSize <= 0 || oldSize > newSize) return false;
+  if (oldSize === newSize) {
+    return proof.length === 0 && bytesEqual(oldRoot, newRoot);
+  }
+  // RFC 6962 §2.1.4: when oldSize is a power of two AND less than newSize,
+  // the proof omits oldRoot itself. We reconstruct by prepending it.
+  const path = isPowerOf2(oldSize) ? [oldRoot, ...proof] : proof;
+  if (path.length === 0) return false;
+
+  let fn = oldSize - 1;
+  let sn = newSize - 1;
+  while ((fn & 1) === 1) {
+    fn >>>= 1;
+    sn >>>= 1;
+  }
+
+  let fr = path[0];
+  let sr = path[0];
+  for (let i = 1; i < path.length; i++) {
+    if (sn === 0) return false;
+    const c = path[i];
+    if ((fn & 1) === 1 || fn === sn) {
+      fr = await nodeHash(c, fr);
+      sr = await nodeHash(c, sr);
+      while ((fn & 1) === 0 && fn !== 0) {
+        fn >>>= 1;
+        sn >>>= 1;
+      }
+    } else {
+      sr = await nodeHash(sr, c);
+    }
+    fn >>>= 1;
+    sn >>>= 1;
+  }
+  return sn === 0 && bytesEqual(fr, oldRoot) && bytesEqual(sr, newRoot);
+}
+
+function isPowerOf2(n: number): boolean {
+  return n > 0 && (n & (n - 1)) === 0;
+}

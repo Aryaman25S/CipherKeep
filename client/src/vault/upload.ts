@@ -1,4 +1,5 @@
-import { APIError } from "../api/client";
+import { APIError, type AuditEntrySummary } from "../api/client";
+import { verifyAppendedEntry } from "../audit";
 import { bytesToBase64url, wrap as keywrapWrap } from "../crypto";
 import type { Session } from "../auth/session";
 import { encryptToStream } from "./stream";
@@ -84,6 +85,16 @@ export async function uploadFile(file: File, session: Session): Promise<{ fileID
     }
     throw new APIError(r.status, code, message);
   }
-  const out = (await r.json()) as { file_id: string };
+  const out = (await r.json()) as { file_id: string; audit?: AuditEntrySummary };
+  // Verify the upload was appended to the audit log and that the server
+  // can prove its inclusion in a fresh, signed STH. Best-effort: failure
+  // raises the tamper banner but doesn't unwind the upload.
+  if (out.audit) {
+    try {
+      await verifyAppendedEntry(out.audit);
+    } catch {
+      /* tamper status set */
+    }
+  }
   return { fileID: out.file_id };
 }

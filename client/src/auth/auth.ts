@@ -3,6 +3,7 @@
 // UI components call these functions and do not reach for `api.*` directly.
 
 import { api, type LoginResponse, type MeResponse, type RegisterResponse } from "../api/client";
+import { refreshSTH, verifyAppendedEntry } from "../audit";
 import { base64urlToBytes, bytesToBase64url } from "../crypto";
 import { deriveAuthKeys } from "./kdf";
 import { createLongTermMaterial, unlockLongTermMaterial, type UnlockedMaterial } from "./keys";
@@ -24,7 +25,7 @@ export async function register(username: string, password: string): Promise<Regi
   const { authKey, kek } = await deriveAuthKeys(password, salt);
   const material = await createLongTermMaterial(kek);
 
-  return api.post<RegisterResponse>("/auth/register", {
+  const resp = await api.post<RegisterResponse>("/auth/register", {
     username,
     auth_key: bytesToBase64url(authKey),
     wrapped_mk: bytesToBase64url(material.wrappedMK),
@@ -34,6 +35,18 @@ export async function register(username: string, password: string): Promise<Regi
     public_enc_key: bytesToBase64url(material.publicEncKey),
     pubkey_binding_signature: bytesToBase64url(material.pubkeyBindingSignature),
   });
+  // Verify the server actually appended a user_registered leaf and that
+  // it's included in a fresh STH signed under the pinned audit pubkey.
+  // Best-effort: a tamper signal flips global audit state; we don't
+  // block registration since the user is already in the store.
+  if (resp.audit) {
+    try {
+      await verifyAppendedEntry(resp.audit);
+    } catch {
+      /* state already updated to "tamper"; UI surfaces it */
+    }
+  }
+  return resp;
 }
 
 export async function login(username: string, password: string): Promise<AuthenticatedSession> {
@@ -49,6 +62,14 @@ export async function login(username: string, password: string): Promise<Authent
     wrappedSigningKey: base64urlToBytes(resp.wrapped_signing_key),
     wrappedEncKey: base64urlToBytes(resp.wrapped_enc_key),
   });
+  // No new audit leaf is produced on login (registration already did),
+  // but we still refresh the STH so the persistent indicator is fresh
+  // and any rollback since the last login is detectable.
+  try {
+    await refreshSTH();
+  } catch {
+    /* tamper status already updated */
+  }
   return {
     userID: resp.user_id,
     username: resp.username,

@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchMe } from "./auth/auth";
+import { refreshSTH } from "./audit";
 import {
   getSession,
   loadPersistedToken,
@@ -19,6 +20,15 @@ export function App() {
   const [restoring, setRestoring] = useState(true);
 
   useEffect(() => {
+    // Audit-log heartbeat: pin the audit pubkey on first connect, verify the
+    // STH signature, and run a consistency proof against any previously
+    // pinned STH. Independent of session state — anyone visiting the app
+    // can flip the global indicator. Best-effort: failures set "tamper",
+    // success sets "verified".
+    refreshSTH().catch(() => {
+      /* status already updated to "tamper" by refreshSTH */
+    });
+
     const token = loadPersistedToken();
     if (!token) {
       setRestoring(false);

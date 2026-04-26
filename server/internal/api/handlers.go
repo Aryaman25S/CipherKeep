@@ -87,7 +87,8 @@ type registerRequest struct {
 	PubkeyBindingSignature string `json:"pubkey_binding_signature"`
 }
 type registerResponse struct {
-	UserID string `json:"user_id"`
+	UserID string     `json:"user_id"`
+	Audit  *auditInfo `json:"audit,omitempty"`
 }
 
 type loginRequest struct {
@@ -197,14 +198,19 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not create user")
 		return
 	}
-	if err := h.auditUserRegistered(u); err != nil {
+	entry, err := h.auditUserRegistered(u)
+	if err != nil {
 		// User is already in the store. Failing-open here keeps the user
 		// addressable but means the audit log is missing an entry — log
 		// loudly so an operator notices. M6+ will swap in a transactional
 		// store and roll back on audit failure.
 		slog.Error("audit user_registered", "err", err, "user_id", u.ID)
 	}
-	writeJSON(w, http.StatusOK, registerResponse{UserID: u.ID})
+	resp := registerResponse{UserID: u.ID}
+	if entry != nil {
+		resp.Audit = auditInfoFrom(entry)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
@@ -475,11 +481,16 @@ func (h *Handlers) postFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not create file")
 		return
 	}
-	if err := h.auditFileUploaded(f); err != nil {
+	entry, err := h.auditFileUploaded(f)
+	if err != nil {
 		slog.Error("audit file_uploaded", "err", err, "file_id", f.ID)
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]string{"file_id": f.ID})
+	resp := map[string]any{"file_id": f.ID}
+	if entry != nil {
+		resp["audit"] = auditInfoFrom(entry)
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (h *Handlers) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -645,7 +656,20 @@ func (h *Handlers) lookupUserByID(w http.ResponseWriter, r *http.Request) {
 // a user registration or file upload that fails to log isn't visible in
 // the audit log either, so a missing entry is itself diagnosable.
 
-func (h *Handlers) auditUserRegistered(u *model.User) error {
+// auditInfo is the wire shape returned to the client alongside any write
+// that produced an audit-log leaf. The client hashes Entry to obtain the
+// leaf hash, requests an inclusion proof against a fresh STH, and runs
+// the proof check locally. LeafIndex pins which slot the leaf lives in.
+type auditInfo struct {
+	LeafIndex int    `json:"leaf_index"`
+	Entry     string `json:"entry"` // base64url of the canonical-JSON entry bytes
+}
+
+func auditInfoFrom(e *model.AuditEntry) *auditInfo {
+	return &auditInfo{LeafIndex: e.LeafIndex, Entry: b64(e.Bytes)}
+}
+
+func (h *Handlers) auditUserRegistered(u *model.User) (*model.AuditEntry, error) {
 	payload := model.AuditPayloadUserRegistered{
 		V:                      1,
 		Type:                   model.AuditTypeUserRegistered,
@@ -658,13 +682,12 @@ func (h *Handlers) auditUserRegistered(u *model.User) error {
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = h.auditLog.Append(bytes)
-	return err
+	return h.auditLog.Append(bytes)
 }
 
-func (h *Handlers) auditFileUploaded(f *model.File) error {
+func (h *Handlers) auditFileUploaded(f *model.File) (*model.AuditEntry, error) {
 	payload := model.AuditPayloadFileUploaded{
 		V:                 1,
 		Type:              model.AuditTypeFileUploaded,
@@ -679,13 +702,12 @@ func (h *Handlers) auditFileUploaded(f *model.File) error {
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = h.auditLog.Append(bytes)
-	return err
+	return h.auditLog.Append(bytes)
 }
 
-func (h *Handlers) auditFileShared(g *model.ShareGrant) error {
+func (h *Handlers) auditFileShared(g *model.ShareGrant) (*model.AuditEntry, error) {
 	payload := model.AuditPayloadFileShared{
 		V:               1,
 		Type:            model.AuditTypeFileShared,
@@ -698,10 +720,9 @@ func (h *Handlers) auditFileShared(g *model.ShareGrant) error {
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = h.auditLog.Append(bytes)
-	return err
+	return h.auditLog.Append(bytes)
 }
 
 // -------- /api/audit/* : public verification surface ------------------
@@ -934,10 +955,15 @@ func (h *Handlers) postShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not create share grant")
 		return
 	}
-	if err := h.auditFileShared(g); err != nil {
+	entry, err := h.auditFileShared(g)
+	if err != nil {
 		slog.Error("audit file_shared", "err", err, "file_id", g.FileID)
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
+	resp := map[string]any{"status": "ok"}
+	if entry != nil {
+		resp["audit"] = auditInfoFrom(entry)
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 var hexIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

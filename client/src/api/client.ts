@@ -54,8 +54,14 @@ export interface RegisterRequest {
   public_enc_key: string;
   pubkey_binding_signature: string;
 }
+export interface AuditEntrySummary {
+  leaf_index: number;
+  entry: string; // base64url canonical-JSON entry bytes
+}
+
 export interface RegisterResponse {
   user_id: string;
+  audit?: AuditEntrySummary;
 }
 export interface LoginRequest {
   username: string;

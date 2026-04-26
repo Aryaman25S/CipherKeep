@@ -1,6 +1,7 @@
 import { bytesToHex } from "../crypto";
 import type { Session } from "../auth/session";
 import { setSession } from "../auth/session";
+import { AuditStatusBadge, TamperBanner } from "./AuditStatus";
 import { Vault } from "./Vault";
 
 export function Home({ session }: { session: Session }) {
@@ -8,12 +9,14 @@ export function Home({ session }: { session: Session }) {
 
   return (
     <section className="mt-16 space-y-8">
-      <header className="flex items-center justify-between">
+      <TamperBanner />
+      <header className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">
             Hello, <span className="text-emerald-400">{session.username}</span>
           </h2>
           <p className="text-xs text-slate-500">user_id {session.userID.slice(0, 12)}…</p>
+          <div className="mt-2"><AuditStatusBadge /></div>
         </div>
         <button
           onClick={() => setSession(null)}
