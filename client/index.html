@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://localhost:8080; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <!-- `wasm-unsafe-eval` is a strictly narrower directive than `unsafe-eval`:
+         it allows WebAssembly module compilation but not JS eval(). libsodium
+         needs it to use its WASM build for AEAD / signing / key-wrap; without
+         it the asm.js fallback runs ~5-10× slower. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://localhost:8080; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'" />
     <title>CipherKeep</title>
   </head>
   <body class="bg-slate-950 text-slate-100">

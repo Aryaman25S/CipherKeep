@@ -37,4 +37,25 @@ describe("deriveAuthKeys (Argon2id)", () => {
   it("rejects a wrong-size salt", async () => {
     await expect(deriveAuthKeys(password, new Uint8Array(8))).rejects.toThrow();
   });
+
+  // Regression for the 2026-04-24 bug: libsodium-wrappers returns a Uint8Array
+  // that views into WASM memory, so subsequent libsodium calls can stomp on
+  // the AK bytes if they weren't copied out. We fix this in kdf.ts by using
+  // `Uint8Array.from`; this test locks it down by running unrelated libsodium
+  // operations between derive and inspection, and requiring the AK to be
+  // unchanged afterwards.
+  it("AK survives unrelated libsodium calls made after derivation", async () => {
+    const { authKey: ak1 } = await deriveAuthKeys(password, salt);
+    const snapshot = bytesToHex(ak1);
+
+    // Do enough libsodium work to scribble all over WASM memory.
+    const { generateSigningKeypair, generateKeyWrapKeypair, aeadEncrypt, getRandomBytes } =
+      await import("../crypto");
+    await generateSigningKeypair();
+    await generateKeyWrapKeypair();
+    await aeadEncrypt(getRandomBytes(256), null, getRandomBytes(32));
+    await aeadEncrypt(getRandomBytes(512), null, getRandomBytes(32));
+
+    expect(bytesToHex(ak1)).toBe(snapshot);
+  });
 });
