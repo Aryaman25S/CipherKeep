@@ -1,6 +1,7 @@
 import { bytesToHex } from "../crypto";
 import type { Session } from "../auth/session";
 import { setSession } from "../auth/session";
+import { Vault } from "./Vault";
 
 export function Home({ session }: { session: Session }) {
   const m = session.material;
@@ -42,8 +43,10 @@ export function Home({ session }: { session: Session }) {
         )}
       </div>
 
+      <Vault session={session} />
+
       <div className="pt-6 text-xs text-slate-600">
-        Upload + share surface lands at milestone M4. Audit-log verification lands at M7.
+        Sharing lands at M5. Audit-log verification lands at M7.
       </div>
     </section>
   );
