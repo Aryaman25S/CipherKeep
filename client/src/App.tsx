@@ -8,6 +8,7 @@ import {
   subscribeSession,
   type Session,
 } from "./auth/session";
+import { Lab } from "./lab";
 import { AuthPage } from "./ui/AuthPage";
 import { Home } from "./ui/Home";
 
@@ -15,9 +16,24 @@ function useSession(): Session | null {
   return useSyncExternalStore(subscribeSession, getSession, () => null);
 }
 
+function isLabRoute(): boolean {
+  return window.location.hash.startsWith("#/lab");
+}
+
+function useLabRoute(): boolean {
+  const [v, setV] = useState(isLabRoute);
+  useEffect(() => {
+    const onHash = () => setV(isLabRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return v;
+}
+
 export function App() {
   const session = useSession();
   const [restoring, setRestoring] = useState(true);
+  const labRoute = useLabRoute();
 
   useEffect(() => {
     // Audit-log heartbeat: pin the audit pubkey on first connect, verify the
@@ -46,15 +62,25 @@ export function App() {
   }, []);
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-12 font-mono">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight">CipherKeep</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          End-to-end encrypted vault + cryptography lab.
-        </p>
+    <main className="mx-auto max-w-4xl px-6 py-12 font-mono">
+      <header className="flex items-baseline justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">CipherKeep</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            End-to-end encrypted vault + cryptography lab.
+          </p>
+        </div>
+        <a
+          href={labRoute ? "#/" : "#/lab"}
+          className="text-xs uppercase tracking-wider text-slate-400 hover:text-emerald-300"
+        >
+          {labRoute ? "vault" : "lab →"}
+        </a>
       </header>
 
-      {restoring ? (
+      {labRoute ? (
+        <Lab />
+      ) : restoring ? (
         <p className="mt-16 text-xs text-slate-500">checking for an existing session…</p>
       ) : session ? (
         <Home session={session} />
