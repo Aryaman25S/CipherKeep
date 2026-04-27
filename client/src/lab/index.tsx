@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
+import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
 
 // The lab module's top-level navigation. Each demo lives at its own
@@ -88,10 +89,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "merkle-tamper",
     title: "Audit-log tamper visualizer",
-    status: "coming-soon",
+    status: "available",
     blurb:
       "Edit a leaf in CipherKeep's own audit log and watch the inclusion " +
       "proof fail. Walks through the Merkle path interactively.",
+    Component: MerkleTamperDemo,
   },
 ];
 
