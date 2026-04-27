@@ -4,6 +4,7 @@ import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
 import { LengthExtensionDemo } from "./length-extension/LengthExtensionDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
+import { TextbookRsaDemo } from "./textbook-rsa/TextbookRsaDemo";
 import { WeakPrgDemo } from "./weak-prg/WeakPrgDemo";
 
 // The lab module's top-level navigation. Each demo lives at its own
@@ -57,10 +58,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "textbook-rsa",
     title: "Textbook RSA",
-    status: "coming-soon",
+    status: "available",
     blurb:
       "Deterministic ciphertexts and multiplicative malleability. " +
-      "Contrasted with OAEP.",
+      "Contrasted with a sketched OAEP-style padding.",
+    Component: TextbookRsaDemo,
   },
   {
     id: "length-extension",
