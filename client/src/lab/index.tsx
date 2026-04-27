@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { CtrBitflipDemo } from "./ctr-bitflip/CtrBitflipDemo";
 import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
+import { LengthExtensionDemo } from "./length-extension/LengthExtensionDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
 
@@ -63,8 +64,9 @@ const DEMOS: DemoEntry[] = [
   {
     id: "length-extension",
     title: "Hash length extension",
-    status: "coming-soon",
+    status: "available",
     blurb: "Why H(k || m) is not a MAC, and why HMAC fixes it.",
+    Component: LengthExtensionDemo,
   },
   {
     id: "timing-attack",
