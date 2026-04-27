@@ -109,6 +109,28 @@ func (l *Log) GetEntry(leafIndex int) (*model.AuditEntry, error) {
 	return l.entries[leafIndex], nil
 }
 
+// EntriesRange returns entries in the half-open interval [from, to) where
+// to may be -1 to mean "current tree size". The caller gets a snapshot;
+// entries appended after this call are not included. Used by the
+// /api/audit/entries endpoint that powers the live activity feed.
+func (l *Log) EntriesRange(from, to int) ([]*model.AuditEntry, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	size := len(l.entries)
+	if to < 0 || to > size {
+		to = size
+	}
+	if from < 0 {
+		from = 0
+	}
+	if from >= to {
+		return nil, size
+	}
+	out := make([]*model.AuditEntry, to-from)
+	copy(out, l.entries[from:to])
+	return out, size
+}
+
 // LookupByHash searches for the leaf with the given hash and returns its
 // index, or -1 if not found. Linear scan; fine for dev-scale logs.
 func (l *Log) LookupByHash(leafHash []byte) int {

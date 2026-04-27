@@ -1084,6 +1084,18 @@ type consistencyProofResponse struct {
 	Path []string `json:"path"` // base64url 32-byte sibling hashes
 }
 
+type auditEntryRow struct {
+	LeafIndex int    `json:"leaf_index"`
+	LeafHash  string `json:"leaf_hash"` // base64url
+	Entry     string `json:"entry"`     // base64url canonical-JSON entry bytes
+	CreatedAt string `json:"created_at"`
+}
+
+type auditEntriesResponse struct {
+	TreeSize int             `json:"tree_size"`
+	Entries  []auditEntryRow `json:"entries"`
+}
+
 func (h *Handlers) getAuditPubkey(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, auditPubkeyResponse{PublicKey: b64(h.auditLog.PublicKey())})
 }
@@ -1152,6 +1164,72 @@ func (h *Handlers) getConsistencyProof(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, consistencyProofResponse{
 		From: from, To: to, Path: bytesToB64Slice(path),
 	})
+}
+
+// getAuditEntries returns a snapshot range of audit-log leaves in
+// canonical-JSON form. Public; powers the in-app activity feed and the
+// external CLI's `history replay`.
+//
+// Query params:
+//   from (default 0)  — inclusive start leaf index
+//   to   (default -1) — exclusive end (-1 = current tree size)
+//   limit (default 100, max 500) — caps the response window
+func (h *Handlers) getAuditEntries(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from := atoiDefault(q.Get("from"), 0)
+	to := atoiDefault(q.Get("to"), -1)
+	limit := atoiDefault(q.Get("limit"), 100)
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	entries, size := h.auditLog.EntriesRange(from, to)
+	if to < 0 || to > size {
+		to = size
+	}
+	// Apply limit by clipping the response (newest-first orientation
+	// remains the caller's choice; we return server-stable ascending order).
+	if len(entries) > limit {
+		// Keep the tail (newest entries within the requested window).
+		entries = entries[len(entries)-limit:]
+	}
+	rows := make([]auditEntryRow, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, auditEntryRow{
+			LeafIndex: e.LeafIndex,
+			LeafHash:  b64(e.LeafHash),
+			Entry:     b64(e.Bytes),
+			CreatedAt: e.CreatedAt.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	writeJSON(w, http.StatusOK, auditEntriesResponse{
+		TreeSize: size,
+		Entries:  rows,
+	})
+}
+
+func atoiDefault(s string, d int) int {
+	if s == "" {
+		return d
+	}
+	n := 0
+	neg := false
+	for i, c := range s {
+		if i == 0 && c == '-' {
+			neg = true
+			continue
+		}
+		if c < '0' || c > '9' {
+			return d
+		}
+		n = n*10 + int(c-'0')
+	}
+	if neg {
+		n = -n
+	}
+	return n
 }
 
 func bytesToB64Slice(bs [][]byte) []string {

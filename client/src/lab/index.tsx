@@ -129,29 +129,18 @@ export function Lab() {
   const active = activeID ? DEMOS.find((d) => d.id === activeID) ?? null : null;
 
   return (
-    <section className="mt-12 space-y-8">
-      <nav className="flex items-center gap-3 text-xs">
-        <a href="#/" className="text-slate-400 hover:text-slate-200">
-          ← back to vault
-        </a>
-        {active && (
-          <>
-            <span className="text-slate-600">/</span>
-            <a href="#/lab" className="text-slate-400 hover:text-slate-200">
-              lab
-            </a>
-            <span className="text-slate-600">/</span>
-            <span className="text-slate-300">{active.title}</span>
-          </>
-        )}
-      </nav>
-
-      {active && active.Component ? (
-        <active.Component />
-      ) : (
-        <LabIndex />
+    <div className="space-y-6">
+      {active && (
+        <nav className="flex items-center gap-2 text-sm">
+          <a href="#/lab" className="text-slate-400 hover:text-slate-100">
+            Lab
+          </a>
+          <span className="text-slate-700">/</span>
+          <span className="text-slate-200">{active.title}</span>
+        </nav>
       )}
-    </section>
+      {active && active.Component ? <active.Component /> : <LabIndex />}
+    </div>
   );
 }
 
@@ -159,45 +148,48 @@ function LabIndex() {
   return (
     <div className="space-y-6">
       <header>
-        <h2 className="text-2xl font-bold">Cryptography Lab</h2>
-        <p className="mt-2 max-w-2xl text-sm text-slate-400">
+        <div className="label-eyebrow mb-2 text-proof-300/80">cryptographic misuse · interactive</div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-100">Cryptography Lab</h1>
+        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-400">
           Most of CipherKeep is about getting cryptography{" "}
           <span className="text-slate-200">right</span>. The lab is about
           watching what happens when it's done{" "}
-          <span className="text-slate-200">wrong</span> — interactive,
-          in-browser demos of the failure modes the production code in{" "}
-          <code className="rounded bg-slate-800 px-1">src/crypto/</code>{" "}
-          is built to avoid. Every demo has a meta-test asserting that the
-          attack actually succeeds against the broken primitive, so refactors
-          can't silently neutralize the lesson.
+          <span className="text-slate-200">wrong</span> — ten interactive,
+          in-browser demos of failure modes the production code is built to
+          avoid. Each demo has a meta-test asserting the attack actually
+          succeeds against the broken primitive.
         </p>
       </header>
 
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {DEMOS.map((d) => (
+        {DEMOS.map((d, i) => (
           <li key={d.id}>
             {d.status === "available" ? (
               <a
                 href={`#/lab/${d.id}`}
-                className="block rounded border border-slate-800 bg-slate-900/30 p-4 hover:border-emerald-500/60"
+                className="group block rounded-lg border border-slate-800/70 bg-slate-900/40 p-4 transition-all duration-150 hover:border-proof-500/40 hover:bg-slate-900/60 hover:shadow-card"
               >
                 <div className="flex items-baseline justify-between">
-                  <span className="font-medium text-slate-200">{d.title}</span>
-                  <span className="text-[10px] uppercase tracking-wider text-emerald-400">
+                  <span className="text-[10px] font-mono text-slate-500">#{String(i + 1).padStart(2, "0")}</span>
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-emerald-400 group-hover:text-emerald-300">
                     available
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">{d.blurb}</p>
+                <h3 className="mt-1 text-sm font-medium text-slate-100 group-hover:text-proof-200">
+                  {d.title}
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{d.blurb}</p>
               </a>
             ) : (
-              <div className="block cursor-not-allowed rounded border border-slate-800/50 bg-slate-900/10 p-4 opacity-60">
+              <div className="block cursor-not-allowed rounded-lg border border-slate-800/40 bg-slate-900/20 p-4 opacity-60">
                 <div className="flex items-baseline justify-between">
-                  <span className="font-medium text-slate-300">{d.title}</span>
-                  <span className="text-[10px] uppercase tracking-wider text-slate-500">
+                  <span className="text-[10px] font-mono text-slate-600">#{String(i + 1).padStart(2, "0")}</span>
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
                     coming soon
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">{d.blurb}</p>
+                <h3 className="mt-1 text-sm font-medium text-slate-300">{d.title}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{d.blurb}</p>
               </div>
             )}
           </li>

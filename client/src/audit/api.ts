@@ -24,6 +24,18 @@ export interface ConsistencyProofResponse {
   path: string[];
 }
 
+export interface AuditEntryRow {
+  leaf_index: number;
+  leaf_hash: string;     // base64url SHA-256
+  entry: string;         // base64url canonical-JSON entry bytes
+  created_at: string;    // RFC3339
+}
+
+export interface AuditEntriesResponse {
+  tree_size: number;
+  entries: AuditEntryRow[];
+}
+
 async function getJSON<T>(url: string): Promise<T> {
   const r = await fetch(url);
   if (!r.ok) {
@@ -45,5 +57,9 @@ export const auditAPI = {
   },
   consistency(from: number, to: number): Promise<ConsistencyProofResponse> {
     return getJSON<ConsistencyProofResponse>(`/api/audit/proof/consistency?from=${from}&to=${to}`);
+  },
+  entries(from = 0, to = -1, limit = 100): Promise<AuditEntriesResponse> {
+    const url = `/api/audit/entries?from=${from}&to=${to}&limit=${limit}`;
+    return getJSON<AuditEntriesResponse>(url);
   },
 };

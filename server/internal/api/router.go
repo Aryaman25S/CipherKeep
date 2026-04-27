@@ -48,6 +48,7 @@ func NewRouter(h *Handlers, users store.UserStore) http.Handler {
 	mux.HandleFunc("GET /api/audit/sth", h.getAuditSTH)
 	mux.HandleFunc("GET /api/audit/proof/inclusion", h.getInclusionProof)
 	mux.HandleFunc("GET /api/audit/proof/consistency", h.getConsistencyProof)
+	mux.HandleFunc("GET /api/audit/entries", h.getAuditEntries)
 
 	return mux
 }

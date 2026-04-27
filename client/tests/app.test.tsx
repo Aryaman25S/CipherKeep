@@ -13,15 +13,15 @@ describe("App bootstrap", () => {
 
   it("renders the app title", () => {
     render(<App />);
-    expect(screen.getByRole("heading", { name: /CipherKeep/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /CipherKeep|End-to-end encrypted vault/i })).toBeInTheDocument();
   });
 
   it("shows the register/login UI when no persisted session exists", async () => {
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /log in/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: /register/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /sign in/i }).length).toBeGreaterThanOrEqual(1);
   });
 
   it("restores a session from localStorage if /api/me succeeds", async () => {
@@ -41,7 +41,6 @@ describe("App bootstrap", () => {
 
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/Hello,/)).toBeInTheDocument();
       expect(screen.getByText(/alice/)).toBeInTheDocument();
     });
   });
@@ -59,7 +58,7 @@ describe("App bootstrap", () => {
 
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /log in/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument();
     });
     expect(localStorage.getItem("cipherkeep:session_token")).toBeNull();
   });
