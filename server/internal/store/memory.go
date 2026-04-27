@@ -87,6 +87,61 @@ func (m *Memory) UpdateAuthCredentials(userID string, authKeyHash, wrappedMK []b
 	return nil
 }
 
+func (m *Memory) RotateUserKeys(userID string, u *UserKeyRotation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.usersByID[userID]
+	if !ok {
+		return ErrUserNotFound
+	}
+	user.PublicSigningKey = append([]byte(nil), u.PublicSigningKey...)
+	user.PublicEncKey = append([]byte(nil), u.PublicEncKey...)
+	user.WrappedSigningKey = append([]byte(nil), u.WrappedSigningKey...)
+	user.WrappedEncKey = append([]byte(nil), u.WrappedEncKey...)
+	user.PubkeyBindingSignature = append([]byte(nil), u.PubkeyBindingSignature...)
+	return nil
+}
+
+func (m *Memory) DeleteSessionsForUser(userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.sessions[:0]
+	for _, s := range m.sessions {
+		if s.UserID != userID {
+			kept = append(kept, s)
+		}
+	}
+	m.sessions = kept
+	return nil
+}
+
+func (m *Memory) RotateOwnedFile(ownerUserID, fileID string, env, sig, wrappedFK []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.files[fileID]
+	if !ok {
+		return ErrFileNotFound
+	}
+	if f.OwnerUserID != ownerUserID {
+		return ErrFileNotFound
+	}
+	f.EnvelopeJSON = append([]byte(nil), env...)
+	f.Signature = append([]byte(nil), sig...)
+	f.WrappedFKForOwner = append([]byte(nil), wrappedFK...)
+	return nil
+}
+
+func (m *Memory) RotateShareRecipient(recipientUserID, fileID string, wrappedFK []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.shares[shareKey(fileID, recipientUserID)]
+	if !ok {
+		return ErrShareNotFound
+	}
+	g.WrappedFKForRecipient = append([]byte(nil), wrappedFK...)
+	return nil
+}
+
 func (m *Memory) CreateSession(s *model.Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

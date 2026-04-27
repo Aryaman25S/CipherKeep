@@ -89,6 +89,29 @@ export interface ChangePasswordRequest {
 export interface ChangePasswordResponse {
   audit?: AuditEntrySummary;
 }
+export interface RotateOwnedFileUpdate {
+  file_id: string;
+  new_envelope: string;
+  new_signature: string;
+  new_wrapped_fk_for_owner: string;
+}
+export interface RotateShareUpdate {
+  file_id: string;
+  new_wrapped_fk_for_recipient: string;
+}
+export interface RotateKeysRequest {
+  new_public_signing_key: string;
+  new_public_enc_key: string;
+  new_wrapped_signing_key: string;
+  new_wrapped_enc_key: string;
+  new_pubkey_binding_signature: string;
+  transition_signature: string;
+  owned_file_updates: RotateOwnedFileUpdate[];
+  share_recipient_updates: RotateShareUpdate[];
+}
+export interface RotateKeysResponse {
+  audit?: AuditEntrySummary;
+}
 
 // ---- Public-profile lookup (sharing) -------------------------------------
 

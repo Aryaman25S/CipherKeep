@@ -113,6 +113,37 @@ type changePasswordResponse struct {
 	Audit *auditInfo `json:"audit,omitempty"`
 }
 
+// Rotation request shape. The transition signature anchors trust:
+// it MUST verify under the user's CURRENT pk_sig over the bytes
+// (new_public_signing_key || new_public_enc_key). An attacker who has
+// only stolen the auth key cannot mint this signature.
+type rotateKeysRequest struct {
+	NewPublicSigningKey       string                       `json:"new_public_signing_key"`
+	NewPublicEncKey           string                       `json:"new_public_enc_key"`
+	NewWrappedSigningKey      string                       `json:"new_wrapped_signing_key"`
+	NewWrappedEncKey          string                       `json:"new_wrapped_enc_key"`
+	NewPubkeyBindingSignature string                       `json:"new_pubkey_binding_signature"`
+	TransitionSignature       string                       `json:"transition_signature"`
+	OwnedFileUpdates          []rotateOwnedFileRequest     `json:"owned_file_updates"`
+	ShareRecipientUpdates     []rotateShareRequest         `json:"share_recipient_updates"`
+}
+
+type rotateOwnedFileRequest struct {
+	FileID               string `json:"file_id"`
+	NewEnvelope          string `json:"new_envelope"`
+	NewSignature         string `json:"new_signature"`
+	NewWrappedFKForOwner string `json:"new_wrapped_fk_for_owner"`
+}
+
+type rotateShareRequest struct {
+	FileID                   string `json:"file_id"`
+	NewWrappedFKForRecipient string `json:"new_wrapped_fk_for_recipient"`
+}
+
+type rotateKeysResponse struct {
+	Audit *auditInfo `json:"audit,omitempty"`
+}
+
 type meResponse struct {
 	UserID           string `json:"user_id"`
 	Username         string `json:"username"`
@@ -316,6 +347,204 @@ func (h *Handlers) changePassword(w http.ResponseWriter, r *http.Request) {
 		slog.Error("audit password_changed", "err", err, "user_id", u.ID)
 	}
 	resp := changePasswordResponse{}
+	if entry != nil {
+		resp.Audit = auditInfoFrom(entry)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// rotateKeys is the compromise-rotation endpoint. The user generated a
+// fresh (sk_sig, sk_enc) pair, signed (new_pk_sig || new_pk_enc) with
+// their CURRENT sk_sig (the "transition signature"), and re-wrapped
+// every owned file's FK + every incoming share's FK to the new pk_enc.
+// All of that arrives as one request; the server verifies the
+// transition signature against the user's current pk_sig, applies the
+// updates, invalidates all sessions for the user, and appends a
+// key_rotated audit-log entry that records the OLD and NEW pubkeys
+// plus the transition signature so external verifiers can stitch the
+// chain across the rotation.
+//
+// MK and KEK are unchanged. The user keeps their existing password
+// and existing wrappedMK; what changed is sk_sig and sk_enc, and
+// every place those keys get used.
+func (h *Handlers) rotateKeys(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	var req rotateKeysRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	newPkSig, errA := b64Decode(req.NewPublicSigningKey)
+	newPkEnc, errB := b64Decode(req.NewPublicEncKey)
+	newWrappedSK, errC := b64Decode(req.NewWrappedSigningKey)
+	newWrappedEK, errD := b64Decode(req.NewWrappedEncKey)
+	newBindingSig, errE := b64Decode(req.NewPubkeyBindingSignature)
+	transitionSig, errF := b64Decode(req.TransitionSignature)
+	for _, e := range []error{errA, errB, errC, errD, errE, errF} {
+		if e != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "a binary field is not base64url")
+			return
+		}
+	}
+	if len(newPkSig) != 32 || len(newPkEnc) != 32 {
+		writeError(w, http.StatusBadRequest, "bad_request", "public key sizes are wrong")
+		return
+	}
+	if len(newBindingSig) != ed25519.SignatureSize || len(transitionSig) != ed25519.SignatureSize {
+		writeError(w, http.StatusBadRequest, "bad_request", "signature sizes are wrong")
+		return
+	}
+
+	u, err := h.users.GetUserByID(userID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	oldPkSig := append([]byte(nil), u.PublicSigningKey...)
+	oldPkEnc := append([]byte(nil), u.PublicEncKey...)
+
+	// Transition signature: signed by the OLD sk_sig over the bytes
+	// (new_pk_sig || new_pk_enc). Verifies that the legitimate holder
+	// of the current key authorized the rotation.
+	transcript := append(append([]byte(nil), newPkSig...), newPkEnc...)
+	if !ed25519.Verify(ed25519.PublicKey(oldPkSig), transcript, transitionSig) {
+		writeError(w, http.StatusBadRequest, "bad_transition_sig", "transition signature does not verify under current pk_sig")
+		return
+	}
+	// Binding signature: signed by the NEW sk_sig over the same bytes.
+	if !ed25519.Verify(ed25519.PublicKey(newPkSig), transcript, newBindingSig) {
+		writeError(w, http.StatusBadRequest, "bad_binding_sig", "new binding signature does not verify under new pk_sig")
+		return
+	}
+
+	// Validate every owned-file update before applying anything.
+	type ownedDecoded struct {
+		fileID    string
+		envelope  []byte
+		signature []byte
+		wrappedFK []byte
+	}
+	owned := make([]ownedDecoded, 0, len(req.OwnedFileUpdates))
+	for _, u := range req.OwnedFileUpdates {
+		if !validHexID(u.FileID) {
+			writeError(w, http.StatusBadRequest, "bad_file_id", "file id must be 32-byte hex")
+			return
+		}
+		envBytes, err1 := b64Decode(u.NewEnvelope)
+		sigBytes, err2 := b64Decode(u.NewSignature)
+		fkBytes, err3 := b64Decode(u.NewWrappedFKForOwner)
+		if err1 != nil || err2 != nil || err3 != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "owned file update is not base64url")
+			return
+		}
+		if len(envBytes) == 0 || len(envBytes) > maxEnvelopeBytes {
+			writeError(w, http.StatusBadRequest, "bad_envelope", "owned file envelope size out of range")
+			return
+		}
+		if len(sigBytes) != ed25519.SignatureSize {
+			writeError(w, http.StatusBadRequest, "bad_signature", "owned file signature is wrong size")
+			return
+		}
+		// New signature must verify under the NEW pk_sig.
+		if !ed25519.Verify(ed25519.PublicKey(newPkSig), envBytes, sigBytes) {
+			writeError(w, http.StatusBadRequest, "bad_signature", "owned file signature does not verify under new pk_sig")
+			return
+		}
+		// Envelope must parse and be addressed correctly.
+		var env model.FileEnvelope
+		if err := json.Unmarshal(envBytes, &env); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_envelope", "owned file envelope is not JSON")
+			return
+		}
+		if env.Version != 1 || env.Type != "upload" {
+			writeError(w, http.StatusBadRequest, "bad_envelope", "owned file envelope wrong version or type")
+			return
+		}
+		if env.FileID != u.FileID || env.Owner != userID {
+			writeError(w, http.StatusBadRequest, "bad_envelope", "owned file envelope file_id or owner mismatch")
+			return
+		}
+		// File must exist and be owned by the caller; this also rejects
+		// rotations of files we don't own.
+		f, err := h.files.GetFile(u.FileID)
+		if err != nil || f.OwnerUserID != userID {
+			writeError(w, http.StatusBadRequest, "unknown_file", "owned file not found for caller")
+			return
+		}
+		owned = append(owned, ownedDecoded{
+			fileID: u.FileID, envelope: envBytes, signature: sigBytes, wrappedFK: fkBytes,
+		})
+	}
+
+	// Validate share-recipient updates.
+	type shareDecoded struct {
+		fileID    string
+		wrappedFK []byte
+	}
+	shares := make([]shareDecoded, 0, len(req.ShareRecipientUpdates))
+	for _, s := range req.ShareRecipientUpdates {
+		if !validHexID(s.FileID) {
+			writeError(w, http.StatusBadRequest, "bad_file_id", "share file id must be 32-byte hex")
+			return
+		}
+		fkBytes, err := b64Decode(s.NewWrappedFKForRecipient)
+		if err != nil || len(fkBytes) == 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "share wrapping is not base64url")
+			return
+		}
+		// Must actually be a recipient of this share.
+		if _, err := h.files.GetShareGrant(s.FileID, userID); err != nil {
+			writeError(w, http.StatusBadRequest, "unknown_share", "share not found for caller")
+			return
+		}
+		shares = append(shares, shareDecoded{fileID: s.FileID, wrappedFK: fkBytes})
+	}
+
+	// Apply user-key rotation first, then every file/share update. With
+	// the in-memory store these run under a single goroutine; with
+	// Postgres later we'll wrap in a transaction.
+	if err := h.users.RotateUserKeys(u.ID, &store.UserKeyRotation{
+		PublicSigningKey:       newPkSig,
+		PublicEncKey:           newPkEnc,
+		WrappedSigningKey:      newWrappedSK,
+		WrappedEncKey:          newWrappedEK,
+		PubkeyBindingSignature: newBindingSig,
+	}); err != nil {
+		slog.Error("rotate user keys", "err", err, "user_id", u.ID)
+		writeError(w, http.StatusInternalServerError, "internal", "could not rotate keys")
+		return
+	}
+	for _, of := range owned {
+		if err := h.files.RotateOwnedFile(u.ID, of.fileID, of.envelope, of.signature, of.wrappedFK); err != nil {
+			slog.Error("rotate owned file", "err", err, "file_id", of.fileID)
+			writeError(w, http.StatusInternalServerError, "internal", "could not rotate owned file")
+			return
+		}
+	}
+	for _, sg := range shares {
+		if err := h.files.RotateShareRecipient(u.ID, sg.fileID, sg.wrappedFK); err != nil {
+			slog.Error("rotate share recipient", "err", err, "file_id", sg.fileID)
+			writeError(w, http.StatusInternalServerError, "internal", "could not rotate share")
+			return
+		}
+	}
+	// Invalidate every session for this user. Compromise rotation means
+	// every existing token may have been observed by the attacker.
+	if err := h.users.DeleteSessionsForUser(u.ID); err != nil {
+		slog.Error("delete sessions for user", "err", err, "user_id", u.ID)
+		// Non-fatal: rotation succeeded; report it. Client will lose
+		// its session on the next request anyway.
+	}
+
+	entry, err := h.auditKeyRotated(u.ID, oldPkSig, oldPkEnc, newPkSig, newPkEnc, newBindingSig, transitionSig, len(owned), len(shares))
+	if err != nil {
+		slog.Error("audit key_rotated", "err", err, "user_id", u.ID)
+	}
+	resp := rotateKeysResponse{}
 	if entry != nil {
 		resp.Audit = auditInfoFrom(entry)
 	}
@@ -746,6 +975,32 @@ func (h *Handlers) auditUserRegistered(u *model.User) (*model.AuditEntry, error)
 		PublicSigningKey:       b64(u.PublicSigningKey),
 		PublicEncKey:           b64(u.PublicEncKey),
 		PubkeyBindingSignature: b64(u.PubkeyBindingSignature),
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return h.auditLog.Append(bytes)
+}
+
+func (h *Handlers) auditKeyRotated(
+	userID string,
+	oldPkSig, oldPkEnc, newPkSig, newPkEnc, newBindingSig, transitionSig []byte,
+	ownedFilesRotated, sharesRotated int,
+) (*model.AuditEntry, error) {
+	payload := model.AuditPayloadKeyRotated{
+		V:                         1,
+		Type:                      model.AuditTypeKeyRotated,
+		Timestamp:                 h.now().UTC().Format(time.RFC3339Nano),
+		UserID:                    userID,
+		OldPublicSigningKey:       b64(oldPkSig),
+		OldPublicEncKey:           b64(oldPkEnc),
+		NewPublicSigningKey:       b64(newPkSig),
+		NewPublicEncKey:           b64(newPkEnc),
+		NewPubkeyBindingSignature: b64(newBindingSig),
+		TransitionSignature:       b64(transitionSig),
+		OwnedFilesRotated:         ownedFilesRotated,
+		IncomingSharesRotated:     sharesRotated,
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {

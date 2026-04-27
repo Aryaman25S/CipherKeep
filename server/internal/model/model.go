@@ -123,6 +123,7 @@ const (
 	AuditTypeFileUploaded    = "file_uploaded"
 	AuditTypeFileShared      = "file_shared"
 	AuditTypePasswordChanged = "password_changed"
+	AuditTypeKeyRotated      = "key_rotated"
 )
 
 type AuditPayloadUserRegistered struct {
@@ -154,6 +155,26 @@ type AuditPayloadPasswordChanged struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	UserID    string `json:"user_id"`
+}
+
+// AuditPayloadKeyRotated records a compromise rotation: the user replaced
+// pk_sig and pk_enc, and the new pk_sig is signed under the OLD sk_sig as
+// a transition signature so external verifiers can stitch the chain of
+// trust across the rotation. Old pubkeys are recorded so future verifiers
+// of past entries can look up the historical key by audit-log timestamp.
+type AuditPayloadKeyRotated struct {
+	V                            int    `json:"v"`
+	Type                         string `json:"type"`
+	Timestamp                    string `json:"timestamp"`
+	UserID                       string `json:"user_id"`
+	OldPublicSigningKey          string `json:"old_public_signing_key"`           // base64url
+	OldPublicEncKey              string `json:"old_public_enc_key"`               // base64url
+	NewPublicSigningKey          string `json:"new_public_signing_key"`           // base64url
+	NewPublicEncKey              string `json:"new_public_enc_key"`               // base64url
+	NewPubkeyBindingSignature    string `json:"new_pubkey_binding_signature"`     // base64url; under NEW sk_sig
+	TransitionSignature          string `json:"transition_signature"`             // base64url; under OLD sk_sig over (new_pk_sig||new_pk_enc)
+	OwnedFilesRotated            int    `json:"owned_files_rotated"`
+	IncomingSharesRotated        int    `json:"incoming_shares_rotated"`
 }
 
 type AuditPayloadFileShared struct {

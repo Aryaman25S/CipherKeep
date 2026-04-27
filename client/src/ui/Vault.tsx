@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { changePassword } from "../auth/auth";
+import { rotateUserKeys, type RotationProgress } from "../auth/rotate";
+import { setSession } from "../auth/session";
 import type { Session } from "../auth/session";
 import { listVaultFiles } from "../vault/list";
 import { uploadFile } from "../vault/upload";
@@ -79,6 +81,7 @@ export function Vault({ session }: { session: Session }) {
       <header className="flex items-center justify-between">
         <h3 className="text-xs uppercase tracking-wider text-slate-500">Vault</h3>
         <div className="flex items-center gap-2">
+          <RotateKeysControl session={session} />
           <ChangePasswordControl session={session} />
           <label className="cursor-pointer rounded bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">
             {busy === "uploading" ? "uploading…" : "upload file"}
@@ -222,6 +225,147 @@ function FileRow({
       )}
     </li>
   );
+}
+
+function RotateKeysControl({ session }: { session: Session }) {
+  const [open, setOpen] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<RotationProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ owned: number; shares: number } | null>(null);
+
+  function close() {
+    setOpen(false);
+    setConfirmed(false);
+    setProgress(null);
+    setError(null);
+    setDone(null);
+  }
+
+  async function run() {
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await rotateUserKeys(session, setProgress);
+      setDone({ owned: result.ownedFilesRotated, shares: result.incomingSharesRotated });
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logout() {
+    setSession(null);
+  }
+
+  if (!open) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        className="rounded border border-amber-700 px-2 py-1 text-[10px] uppercase tracking-wider text-amber-300 hover:bg-amber-950/40"
+      >
+        rotate keys
+      </button>
+    );
+  }
+
+  return (
+    <div className="absolute right-4 top-12 z-10 w-80 rounded border border-amber-700/60 bg-slate-950 p-3 text-xs shadow-lg">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-wider text-amber-400">
+          compromise key rotation
+        </span>
+        <button
+          onClick={close}
+          className="text-[10px] text-slate-500 hover:text-slate-300"
+        >
+          close
+        </button>
+      </div>
+      {!done ? (
+        <>
+          <p className="text-[11px] text-slate-400">
+            Generates fresh <code>(sk_sig, sk_enc)</code>, signs the
+            transition with your CURRENT <code>sk_sig</code>, re-wraps
+            every owned file's FK to the new <code>pk_enc</code>, and
+            re-signs every owned upload envelope under the new{" "}
+            <code>sk_sig</code>. Your password and master key are
+            unchanged.
+          </p>
+          <p className="mt-2 text-[11px] text-amber-300">
+            All sessions for your account (including this one) will be
+            invalidated. You will need to log in again.
+          </p>
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              disabled={busy}
+            />
+            I understand this will log me out
+          </label>
+          {progress && (
+            <div className="mt-2 text-[10px] text-slate-500">
+              <RotationProgressLabel p={progress} />
+            </div>
+          )}
+          {error && <div className="mt-2 text-[10px] text-red-400">{error}</div>}
+          <button
+            onClick={() => void run()}
+            disabled={!confirmed || busy}
+            className="mt-3 w-full rounded bg-amber-500 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+          >
+            {busy ? "rotating…" : "rotate now"}
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="rounded border border-emerald-500/60 bg-emerald-950/20 p-2 text-[11px] text-emerald-200">
+            keys rotated. {done.owned} owned file{done.owned === 1 ? "" : "s"} re-signed,{" "}
+            {done.shares} incoming share{done.shares === 1 ? "" : "s"} re-keyed.
+            Audit log updated. Click "log out" — your old session token
+            has been invalidated server-side.
+          </div>
+          <button
+            onClick={logout}
+            className="mt-3 w-full rounded bg-emerald-500 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-950 hover:bg-emerald-400"
+          >
+            log out and re-login
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RotationProgressLabel({ p }: { p: RotationProgress }) {
+  switch (p.stage) {
+    case "listing":
+      return <>fetching vault listing…</>;
+    case "regenerating-keys":
+      return <>generating new keypairs + signing transition…</>;
+    case "rewrapping-owned":
+      return (
+        <>
+          re-wrapping owned files {p.ownedDone}/{p.ownedTotal}…
+        </>
+      );
+    case "rewrapping-shares":
+      return (
+        <>
+          re-wrapping incoming shares {p.sharesDone}/{p.sharesTotal}…
+        </>
+      );
+    case "uploading":
+      return <>posting rotation to server…</>;
+    case "verifying-audit":
+      return <>verifying audit-log inclusion proof…</>;
+    case "done":
+      return <>done.</>;
+  }
 }
 
 function ChangePasswordControl({ session }: { session: Session }) {

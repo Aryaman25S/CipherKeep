@@ -23,6 +23,16 @@ var (
 	ErrShareNotFound   = errors.New("store: share not found")
 )
 
+// UserKeyRotation carries the new pubkeys, wrapped private keys, and
+// pubkey binding signature for a compromise rotation.
+type UserKeyRotation struct {
+	PublicSigningKey       []byte
+	PublicEncKey           []byte
+	WrappedSigningKey      []byte
+	WrappedEncKey          []byte
+	PubkeyBindingSignature []byte
+}
+
 // UserStore is the server's persistent state. Implementations must make
 // username uniqueness atomic across concurrent registrations.
 type UserStore interface {
@@ -41,6 +51,16 @@ type UserStore interface {
 	// be updated together: a new auth key without the matching new wrapped
 	// MK would lock the user out.
 	UpdateAuthCredentials(userID string, authKeyHash, wrappedMK []byte) error
+
+	// RotateUserKeys atomically replaces the user's public keys, wrapped
+	// private keys, and binding signature. Used by compromise rotation.
+	// MK and the auth key are unchanged.
+	RotateUserKeys(userID string, update *UserKeyRotation) error
+
+	// DeleteSessionsForUser removes every active session for a user. Called
+	// at the end of compromise rotation so that any session token that may
+	// have been issued under the old keys is invalidated.
+	DeleteSessionsForUser(userID string) error
 
 	// CreateSession records a session keyed by the SHA-256 hash of the raw
 	// bearer token. The raw token is never stored server-side.
@@ -78,4 +98,17 @@ type FileStore interface {
 	// ListSharesForRecipient returns all share grants whose recipient is
 	// the given user, newest first.
 	ListSharesForRecipient(userID string) ([]*model.ShareGrant, error)
+
+	// RotateOwnedFile replaces an owner's File envelope, signature, and
+	// wrapped FK during compromise rotation. The file_id must be owned by
+	// the given user; the underlying ciphertext blob is untouched.
+	RotateOwnedFile(ownerUserID, fileID string, newEnvelopeJSON, newSignature, newWrappedFKForOwner []byte) error
+
+	// RotateShareRecipient replaces a recipient's wrapped FK on an incoming
+	// share. The granter's signed envelope is left unchanged: the granter
+	// signed for a specific (file, recipient), and that binding still holds;
+	// only the wrapping of FK to the recipient's NEW pk_enc changes. The
+	// AEAD tag inside the new sealed_box is the integrity gate against the
+	// server swapping in a different FK.
+	RotateShareRecipient(recipientUserID, fileID string, newWrappedFKForRecipient []byte) error
 }
