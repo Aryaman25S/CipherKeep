@@ -5,6 +5,7 @@ import { LengthExtensionDemo } from "./length-extension/LengthExtensionDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
 import { TextbookRsaDemo } from "./textbook-rsa/TextbookRsaDemo";
+import { TimingAttackDemo } from "./timing-attack/TimingAttackDemo";
 import { WeakPrgDemo } from "./weak-prg/WeakPrgDemo";
 
 // The lab module's top-level navigation. Each demo lives at its own
@@ -74,8 +75,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "timing-attack",
     title: "Timing-attack on tag compare",
-    status: "coming-soon",
-    blurb: "== vs constant-time equality, plotted from the browser.",
+    status: "available",
+    blurb:
+      "Short-circuit == leaks the prefix-match length as timing. Recovers " +
+      "a 16-byte tag byte-by-byte; constant-time compare blocks the same attack.",
+    Component: TimingAttackDemo,
   },
   {
     id: "dh-mitm",
