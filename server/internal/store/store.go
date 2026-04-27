@@ -36,6 +36,12 @@ type UserStore interface {
 	// GetUserByID returns a user by their random internal ID.
 	GetUserByID(id string) (*model.User, error)
 
+	// UpdateAuthCredentials replaces a user's auth-key hash and wrapped MK
+	// in a single atomic step, used by password change. The two values must
+	// be updated together: a new auth key without the matching new wrapped
+	// MK would lock the user out.
+	UpdateAuthCredentials(userID string, authKeyHash, wrappedMK []byte) error
+
 	// CreateSession records a session keyed by the SHA-256 hash of the raw
 	// bearer token. The raw token is never stored server-side.
 	CreateSession(s *model.Session) error

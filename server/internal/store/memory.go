@@ -75,6 +75,18 @@ func (m *Memory) GetUserByID(id string) (*model.User, error) {
 	return u, nil
 }
 
+func (m *Memory) UpdateAuthCredentials(userID string, authKeyHash, wrappedMK []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.usersByID[userID]
+	if !ok {
+		return ErrUserNotFound
+	}
+	u.AuthKeyHash = append([]byte(nil), authKeyHash...)
+	u.WrappedMK = append([]byte(nil), wrappedMK...)
+	return nil
+}
+
 func (m *Memory) CreateSession(s *model.Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

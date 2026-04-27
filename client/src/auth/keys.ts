@@ -132,3 +132,13 @@ async function scalarBasePointX25519(privateKey: Uint8Array): Promise<Uint8Array
   const s = await sodium();
   return s.crypto_scalarmult_base(privateKey);
 }
+
+/**
+ * Re-wraps an in-memory MK under a fresh KEK. Used by the password-change
+ * flow: the server's stored wrappedMK is replaced with the output of this
+ * function, while every wrappedSigningKey, wrappedEncKey, and wrappedFK
+ * (which are keyed by MK or pk_enc, not KEK) keeps its existing ciphertext.
+ */
+export async function rewrapMK(mk: Uint8Array, newKek: Uint8Array): Promise<Uint8Array> {
+  return wrapBlob(mk, newKek);
+}

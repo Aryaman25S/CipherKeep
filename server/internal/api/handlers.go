@@ -104,6 +104,15 @@ type loginResponse struct {
 	WrappedEncKey     string `json:"wrapped_enc_key"`
 }
 
+type changePasswordRequest struct {
+	OldAuthKey   string `json:"old_auth_key"`
+	NewAuthKey   string `json:"new_auth_key"`
+	NewWrappedMK string `json:"new_wrapped_mk"`
+}
+type changePasswordResponse struct {
+	Audit *auditInfo `json:"audit,omitempty"`
+}
+
 type meResponse struct {
 	UserID           string `json:"user_id"`
 	Username         string `json:"username"`
@@ -253,6 +262,64 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		WrappedSigningKey: b64(u.WrappedSigningKey),
 		WrappedEncKey:     b64(u.WrappedEncKey),
 	})
+}
+
+// changePassword rotates the user's password-derived material.
+// Inputs: the OLD AK (proof of knowledge of the current password), the NEW
+// AK, and the NEW wrappedMK (= AEAD(KEK_new, MK)). MK does not change, so
+// every existing wrappedFK and wrappedSigningKey/wrappedEncKey remains valid.
+// Stale session tokens are NOT invalidated here — by design, password change
+// is a usability event, not a session-revocation event. M8b's compromise
+// rotation flow is the sledgehammer if the user wants to revoke sessions.
+func (h *Handlers) changePassword(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	var req changePasswordRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	oldAK, err := b64Decode(req.OldAuthKey)
+	if err != nil || len(oldAK) != auth.AuthKeyBytes {
+		writeError(w, http.StatusBadRequest, "bad_request", "old_auth_key must be base64url and 32 bytes")
+		return
+	}
+	newAK, err := b64Decode(req.NewAuthKey)
+	if err != nil || len(newAK) != auth.AuthKeyBytes {
+		writeError(w, http.StatusBadRequest, "bad_request", "new_auth_key must be base64url and 32 bytes")
+		return
+	}
+	newWrappedMK, err := b64Decode(req.NewWrappedMK)
+	if err != nil || len(newWrappedMK) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "new_wrapped_mk must be base64url and non-empty")
+		return
+	}
+
+	u, err := h.users.GetUserByID(userID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	if !auth.VerifyAuthKey(oldAK, u.AuthKeyHash) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "old password is wrong")
+		return
+	}
+	if err := h.users.UpdateAuthCredentials(u.ID, auth.HashAuthKey(newAK), newWrappedMK); err != nil {
+		slog.Error("update auth credentials", "err", err, "user_id", u.ID)
+		writeError(w, http.StatusInternalServerError, "internal", "could not change password")
+		return
+	}
+	entry, err := h.auditPasswordChanged(u.ID)
+	if err != nil {
+		slog.Error("audit password_changed", "err", err, "user_id", u.ID)
+	}
+	resp := changePasswordResponse{}
+	if entry != nil {
+		resp.Audit = auditInfoFrom(entry)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handlers) getMe(w http.ResponseWriter, r *http.Request) {
@@ -679,6 +746,20 @@ func (h *Handlers) auditUserRegistered(u *model.User) (*model.AuditEntry, error)
 		PublicSigningKey:       b64(u.PublicSigningKey),
 		PublicEncKey:           b64(u.PublicEncKey),
 		PubkeyBindingSignature: b64(u.PubkeyBindingSignature),
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return h.auditLog.Append(bytes)
+}
+
+func (h *Handlers) auditPasswordChanged(userID string) (*model.AuditEntry, error) {
+	payload := model.AuditPayloadPasswordChanged{
+		V:         1,
+		Type:      model.AuditTypePasswordChanged,
+		Timestamp: h.now().UTC().Format(time.RFC3339Nano),
+		UserID:    userID,
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {

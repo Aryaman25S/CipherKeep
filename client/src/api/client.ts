@@ -81,6 +81,14 @@ export interface MeResponse {
   public_signing_key: string;
   public_enc_key: string;
 }
+export interface ChangePasswordRequest {
+  old_auth_key: string;
+  new_auth_key: string;
+  new_wrapped_mk: string;
+}
+export interface ChangePasswordResponse {
+  audit?: AuditEntrySummary;
+}
 
 // ---- Public-profile lookup (sharing) -------------------------------------
 

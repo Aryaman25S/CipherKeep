@@ -2,11 +2,23 @@
 // KDF (kdf.ts), the long-term key hierarchy (keys.ts), and the API client.
 // UI components call these functions and do not reach for `api.*` directly.
 
-import { api, type LoginResponse, type MeResponse, type RegisterResponse } from "../api/client";
+import {
+  api,
+  type ChangePasswordResponse,
+  type LoginResponse,
+  type MeResponse,
+  type RegisterResponse,
+} from "../api/client";
 import { refreshSTH, verifyAppendedEntry } from "../audit";
 import { base64urlToBytes, bytesToBase64url } from "../crypto";
 import { deriveAuthKeys } from "./kdf";
-import { createLongTermMaterial, unlockLongTermMaterial, type UnlockedMaterial } from "./keys";
+import {
+  createLongTermMaterial,
+  rewrapMK,
+  unlockLongTermMaterial,
+  type UnlockedMaterial,
+} from "./keys";
+import type { Session } from "./session";
 
 export interface AuthenticatedSession {
   userID: string;
@@ -80,4 +92,47 @@ export async function login(username: string, password: string): Promise<Authent
 
 export async function fetchMe(sessionToken: string): Promise<MeResponse> {
   return api.get<MeResponse>("/me", sessionToken);
+}
+
+/**
+ * Changes the user's password.
+ *
+ * Re-derives (AK_old, KEK_old) and (AK_new, KEK_new) from the same per-user
+ * salt. Re-wraps the in-memory MK under KEK_new and POSTs (AK_old, AK_new,
+ * wrappedMK_new) to the server. MK itself is unchanged, so wrappedSigningKey,
+ * wrappedEncKey, and every wrappedFK on owned/shared files remain valid; the
+ * user does not lose access to their files.
+ *
+ * Existing session tokens are NOT invalidated by design — see
+ * server/internal/api/handlers.go:changePassword for the rationale.
+ */
+export async function changePassword(
+  session: Session,
+  oldPassword: string,
+  newPassword: string,
+): Promise<ChangePasswordResponse> {
+  if (!session.material) {
+    throw new Error("changePassword: session is locked; log in again before changing the password");
+  }
+  const salt = await fetchSalt(session.username);
+  const { authKey: oldAK } = await deriveAuthKeys(oldPassword, salt);
+  const { authKey: newAK, kek: newKEK } = await deriveAuthKeys(newPassword, salt);
+  const newWrappedMK = await rewrapMK(session.material.mk, newKEK);
+  const resp = await api.post<ChangePasswordResponse>(
+    "/auth/change-password",
+    {
+      old_auth_key: bytesToBase64url(oldAK),
+      new_auth_key: bytesToBase64url(newAK),
+      new_wrapped_mk: bytesToBase64url(newWrappedMK),
+    },
+    session.sessionToken,
+  );
+  if (resp.audit) {
+    try {
+      await verifyAppendedEntry(resp.audit);
+    } catch {
+      /* tamper status flips globally; UI surfaces it */
+    }
+  }
+  return resp;
 }

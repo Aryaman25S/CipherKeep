@@ -119,9 +119,10 @@ type AuditEntry struct {
 // without taking a circular dependency.
 
 const (
-	AuditTypeUserRegistered = "user_registered"
-	AuditTypeFileUploaded   = "file_uploaded"
-	AuditTypeFileShared     = "file_shared"
+	AuditTypeUserRegistered  = "user_registered"
+	AuditTypeFileUploaded    = "file_uploaded"
+	AuditTypeFileShared      = "file_shared"
+	AuditTypePasswordChanged = "password_changed"
 )
 
 type AuditPayloadUserRegistered struct {
@@ -146,6 +147,13 @@ type AuditPayloadFileUploaded struct {
 	EncryptedMetadata string `json:"encrypted_metadata"` // base64url; opaque to verifiers
 	UploadEnvelope    string `json:"upload_envelope"`    // base64url of the signed envelope bytes
 	UploadSignature   string `json:"upload_signature"`   // base64url Ed25519 sig
+}
+
+type AuditPayloadPasswordChanged struct {
+	V         int    `json:"v"`
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	UserID    string `json:"user_id"`
 }
 
 type AuditPayloadFileShared struct {

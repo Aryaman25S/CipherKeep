@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { changePassword } from "../auth/auth";
 import type { Session } from "../auth/session";
 import { listVaultFiles } from "../vault/list";
 import { uploadFile } from "../vault/upload";
@@ -74,19 +75,22 @@ export function Vault({ session }: { session: Session }) {
   }
 
   return (
-    <section className="space-y-4">
+    <section className="relative space-y-4">
       <header className="flex items-center justify-between">
         <h3 className="text-xs uppercase tracking-wider text-slate-500">Vault</h3>
-        <label className="cursor-pointer rounded bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">
-          {busy === "uploading" ? "uploading…" : "upload file"}
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="hidden"
-            disabled={busy !== "idle"}
-            onChange={handleFile}
-          />
-        </label>
+        <div className="flex items-center gap-2">
+          <ChangePasswordControl session={session} />
+          <label className="cursor-pointer rounded bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">
+            {busy === "uploading" ? "uploading…" : "upload file"}
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              disabled={busy !== "idle"}
+              onChange={handleFile}
+            />
+          </label>
+        </div>
       </header>
 
       {error && <div className="text-xs text-red-400">{error}</div>}
@@ -217,6 +221,124 @@ function FileRow({
         </form>
       )}
     </li>
+  );
+}
+
+function ChangePasswordControl({ session }: { session: Session }) {
+  const [open, setOpen] = useState(false);
+  const [oldPw, setOldPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  function close() {
+    setOpen(false);
+    setOldPw("");
+    setNewPw("");
+    setConfirm("");
+    setError(null);
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(false);
+    if (newPw.length < 8) {
+      setError("new password must be at least 8 characters");
+      return;
+    }
+    if (newPw !== confirm) {
+      setError("new password and confirmation do not match");
+      return;
+    }
+    setBusy(true);
+    try {
+      await changePassword(session, oldPw, newPw);
+      setSuccess(true);
+      setOldPw("");
+      setNewPw("");
+      setConfirm("");
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        onClick={() => {
+          setOpen(true);
+          setSuccess(false);
+        }}
+        className="rounded border border-slate-700 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-300 hover:bg-slate-900"
+      >
+        change password
+      </button>
+    );
+  }
+
+  return (
+    <div className="absolute right-4 top-12 z-10 w-72 rounded border border-slate-700 bg-slate-950 p-3 text-xs shadow-lg">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-wider text-slate-400">
+          change password
+        </span>
+        <button
+          onClick={close}
+          className="text-[10px] text-slate-500 hover:text-slate-300"
+        >
+          close
+        </button>
+      </div>
+      <form onSubmit={submit} className="space-y-2">
+        <input
+          type="password"
+          placeholder="current password"
+          value={oldPw}
+          onChange={(e) => setOldPw(e.target.value)}
+          autoComplete="current-password"
+          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+        />
+        <input
+          type="password"
+          placeholder="new password (min 8)"
+          value={newPw}
+          onChange={(e) => setNewPw(e.target.value)}
+          autoComplete="new-password"
+          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+        />
+        <input
+          type="password"
+          placeholder="confirm new password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          autoComplete="new-password"
+          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={busy || !oldPw || !newPw || !confirm}
+          className="w-full rounded bg-emerald-500 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+        >
+          {busy ? "rotating…" : "change password"}
+        </button>
+        {error && <div className="text-[10px] text-red-400">{error}</div>}
+        {success && (
+          <div className="text-[10px] text-emerald-400">
+            password rotated. KEK changed; MK and file keys are unchanged.
+          </div>
+        )}
+        <p className="text-[10px] text-slate-500">
+          Re-derives a new KEK and re-wraps your master key. The master
+          key itself does not change, so you keep access to every file
+          and share.
+        </p>
+      </form>
+    </div>
   );
 }
 
