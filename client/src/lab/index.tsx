@@ -4,6 +4,7 @@ import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
 import { LengthExtensionDemo } from "./length-extension/LengthExtensionDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
+import { WeakPrgDemo } from "./weak-prg/WeakPrgDemo";
 
 // The lab module's top-level navigation. Each demo lives at its own
 // hash route (#/lab/<id>) so links are shareable. The lab is public —
@@ -85,10 +86,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "weak-prg",
     title: "Predicting Math.random()",
-    status: "coming-soon",
+    status: "available",
     blurb:
-      "What you can recover from a non-cryptographic PRG given a few " +
+      "What you can recover from a non-cryptographic PRG given enough " +
       "outputs. Why crypto.getRandomValues is the only safe source.",
+    Component: WeakPrgDemo,
   },
   {
     id: "merkle-tamper",
