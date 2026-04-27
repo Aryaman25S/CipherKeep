@@ -1,57 +1,57 @@
 openapi: 3.1.0
 info:
   title: CipherKeep API
-  version: 0.1.0-dev
+  version: 1.0.0
   description: |
-    Source of truth for the CipherKeep HTTP API. Types generated from this spec
-    land in `server/internal/model/` (Go) and `client/src/api/` (TypeScript);
-    a CI step asserts the generated code is up to date.
+    Source of truth for the CipherKeep HTTP API. The server never sees plaintext;
+    every write-path endpoint accepts opaque ciphertext plus signed metadata and
+    records one entry in the tamper-evident audit log.
 
-    The API surface is intentionally small. The server never sees plaintext, so
-    every write-path endpoint accepts opaque ciphertext plus signed metadata
-    and records one entry in the tamper-evident audit log.
+    **Wire conventions:**
+    - All binary fields in JSON are base64url (no padding).
+    - File upload/download bodies are octet streams; envelope + signature ride
+      in `X-CipherKeep-Envelope` / `X-CipherKeep-Signature` headers.
+    - Auth: bearer session token from `/api/auth/login`. Tokens expire after 24h.
 
     **Milestone coverage:**
-    - M1 (current): /health, /version.
-    - M3: /auth/opaque/register, /auth/opaque/login, /me.
+    - M3: /auth/{salt,register,login}, /me.
     - M4: /files (upload, list, download).
-    - M5: /files/{id}/share, /users/{id}/pubkey.
-    - M6: /audit/pubkey, /audit/sth, /audit/proof/inclusion, /audit/proof/consistency.
-    - M8: /me/rotate, /me/password.
+    - M5: /files/{id}/share, /users/by-{name,id}/{x}.
+    - M6/M7: /audit/{pubkey,sth,proof/inclusion,proof/consistency}.
+    - M8: /auth/change-password, /auth/rotate-keys.
 servers:
   - url: http://localhost:8080
     description: Local dev
 paths:
+  # ============== probes ==============
   /api/health:
     get:
       summary: Liveness probe.
       operationId: getHealth
       responses:
         "200":
-          description: Service is up.
+          description: OK.
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/Health"
+              schema: { $ref: "#/components/schemas/Health" }
   /api/version:
     get:
       summary: Service version.
       operationId: getVersion
       responses:
         "200":
-          description: Version info.
+          description: OK.
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/Version"
+              schema: { $ref: "#/components/schemas/Version" }
 
-  # -- M3 auth (Argon2id-derived AK; see docs/adr/0002) --
+  # ============== auth (M3 + M8) ==============
   /api/auth/salt:
     post:
       summary: |
-        Return the deterministic per-user salt the client must use for
-        Argon2id. Same response for real and unknown users (not an
-        enumeration oracle).
+        Return the deterministic per-user salt (HMAC-derived from username under
+        the server's secret). Returns the same shape for real and unknown users
+        — not an enumeration oracle.
       operationId: getSalt
       requestBody:
         required: true
@@ -67,10 +67,9 @@ paths:
   /api/auth/register:
     post:
       summary: |
-        Create a new account. Client sends the Argon2id-derived auth key
-        plus wrapped long-term keys. Server stores SHA-256 of the auth key
-        and the opaque ciphertexts; no plaintext or password equivalent
-        is persisted.
+        Create a new account. Client sends Argon2id-derived `auth_key` plus
+        wrapped long-term keys. Server stores `SHA-256(auth_key)` and the
+        opaque ciphertexts; no plaintext or password equivalent persists.
       operationId: register
       requestBody:
         required: true
@@ -79,21 +78,21 @@ paths:
             schema: { $ref: "#/components/schemas/RegisterRequest" }
       responses:
         "200":
-          description: Registered.
+          description: Registered. Includes the appended audit-leaf for client verification.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RegisterResponse" }
         "409":
-          description: Username already taken.
+          description: Username taken.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
   /api/auth/login:
     post:
       summary: |
-        Verify the auth key and mint a session bearer token. Response
-        includes the wrapped master key and private-key material so the
-        client can unwrap them locally with the KEK it holds.
+        Verify the auth key and mint a 24h session bearer token. Returns the
+        wrapped MK, wrapped sk_sig, and wrapped sk_enc so the client can
+        unwrap with the password-derived KEK.
       operationId: login
       requestBody:
         required: true
@@ -107,140 +106,264 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LoginResponse" }
         "401":
-          description: Invalid credentials (same shape for unknown user and wrong auth key).
+          description: Invalid credentials. Same shape for unknown user vs wrong AK.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
-  /api/me:
-    get:
-      summary: Return the authenticated user's public profile.
-      operationId: getMe
-      security:
-        - bearer: []
+  /api/auth/change-password:
+    post:
+      summary: |
+        Re-derive (AK_new, KEK_new) from the new password against the same
+        salt; re-wrap MK under KEK_new. MK is unchanged so every wrappedFK,
+        wrappedSigningKey, and wrappedEncKey remains valid. Sessions are
+        NOT invalidated (M8a; see ADR-0004).
+      operationId: changePassword
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
       responses:
         "200":
-          description: Current user.
+          description: Rotated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChangePasswordResponse" }
+        "401":
+          description: Missing session OR old auth key wrong.
+        "400":
+          description: Bad input.
+  /api/auth/rotate-keys:
+    post:
+      summary: |
+        Compromise rotation. Client generates new (sk_sig, sk_enc), signs the
+        transition with OLD sk_sig, re-wraps every owned-file FK + every
+        incoming-share FK to new pk_enc, re-signs every owned envelope under
+        new sk_sig, and submits the bundle. Server verifies all signatures,
+        applies updates atomically, deletes every session for the user, and
+        appends a key_rotated audit leaf (M8b; see ADR-0004).
+      operationId: rotateKeys
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateKeysRequest" }
+      responses:
+        "200":
+          description: Rotated. Caller must log in again — old session token has been invalidated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotateKeysResponse" }
+        "400":
+          description: Bad transition signature, bad binding signature, owned-file signature does not verify under new pk_sig, foreign file in owned_file_updates, or other input validation failure.
+        "401":
+          description: Missing session.
+  /api/me:
+    get:
+      summary: Authenticated user's public profile.
+      operationId: getMe
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Profile.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401":
-          description: Missing or invalid bearer token.
+          description: Missing or invalid bearer.
 
-  # -- M4 stubs (vault core) --
+  # ============== vault (M4) ==============
   /api/files:
     get:
-      summary: List the authenticated user's accessible files (M4).
+      summary: |
+        List the requester's vault: owned files + incoming shares. Each row
+        carries the granter's signed envelope (for shares) or the user's own
+        upload envelope (for owned), both with a wrapped FK the requester can
+        unwrap with sk_enc.
       operationId: listFiles
+      security: [{ bearer: [] }]
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Vault listing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileListResponse" }
+        "401":
+          description: Missing bearer.
     post:
-      summary: Upload a new file (M4). Body is a multipart stream of secretstream-encrypted chunks plus signed metadata.
+      summary: |
+        Upload an encrypted file. The body is the secretstream wire format
+        (header || chunks). The envelope + signature ride in headers and are
+        verified server-side under the uploader's pk_sig BEFORE the body is
+        committed. The body is hashed as it streams to the blob store and
+        rejected on hash mismatch.
       operationId: uploadFile
+      security: [{ bearer: [] }]
+      parameters:
+        - { in: header, name: X-CipherKeep-Envelope,  required: true, schema: { type: string }, description: "base64url of canonical-JSON FileEnvelope." }
+        - { in: header, name: X-CipherKeep-Signature, required: true, schema: { type: string }, description: "base64url Ed25519 sig over the envelope bytes under uploader's sk_sig." }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadResponse" }
+        "400":
+          description: Bad envelope, bad signature, hash mismatch, or size mismatch.
+        "401":
+          description: Missing bearer.
   /api/files/{id}:
     get:
-      summary: Download an encrypted file (M4).
+      summary: |
+        Stream one encrypted file. The response body is the secretstream wire
+        format. The signed envelope + signature are returned in headers; for
+        owned files this is the uploader's envelope, for shared files it's
+        the granter's share envelope.
       operationId: downloadFile
+      security: [{ bearer: [] }]
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
+        - { in: path, name: id, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Encrypted body.
+          headers:
+            X-CipherKeep-Envelope:
+              schema: { type: string }
+              description: base64url canonical-JSON envelope (upload or share).
+            X-CipherKeep-Signature:
+              schema: { type: string }
+              description: base64url Ed25519 signature over the envelope bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404":
+          description: Not found, OR not visible to requester (404 instead of 403 on access denial — does not leak file existence to non-recipients).
+        "401":
+          description: Missing bearer.
 
-  # -- M5 stubs (sharing) --
+  # ============== sharing (M5) ==============
   /api/files/{id}/share:
     post:
-      summary: Add a wrapped file key for another user (M5).
+      summary: |
+        Add a wrapped FK addressed to another user. Granter must own the file;
+        recipient must exist. Envelope is signed under granter's sk_sig and
+        verified under granter's published pk_sig.
       operationId: shareFile
+      security: [{ bearer: [] }]
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
+        - { in: path,   name: id,                       required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+        - { in: header, name: X-CipherKeep-Envelope,    required: true, schema: { type: string } }
+        - { in: header, name: X-CipherKeep-Signature,   required: true, schema: { type: string } }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
-  /api/users/{id}/pubkey:
+        "201":
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareResponse" }
+        "400":
+          description: Bad envelope, bad signature, recipient mismatch, or self-share.
+        "403":
+          description: Not the file's owner.
+        "404":
+          description: File not found.
+        "409":
+          description: Already shared with that recipient.
+  /api/users/by-name/{username}:
     get:
-      summary: Fetch a user's published pubkey bundle, with key-rotation chain (M5).
-      operationId: getUserPubkey
+      summary: Public-profile lookup by username (sharing).
+      operationId: lookupUserByName
+      security: [{ bearer: [] }]
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
+        - { in: path, name: username, required: true, schema: { type: string } }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicProfile" }
+        "404":
+          description: No such user.
+  /api/users/by-id/{id}:
+    get:
+      summary: Public-profile lookup by user_id (downloads of shared files use this to fetch the granter's pk_sig for verification).
+      operationId: lookupUserByID
+      security: [{ bearer: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+      responses:
+        "200":
+          description: Profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicProfile" }
+        "404":
+          description: No such user.
 
-  # -- M6 stubs (audit log) --
+  # ============== audit log (M6/M7) — public, no auth ==============
   /api/audit/pubkey:
     get:
-      summary: Server's Ed25519 audit-log signing pubkey (M6).
+      summary: Server's Ed25519 audit-log signing pubkey.
       operationId: getAuditPubkey
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Pubkey.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPubkey" }
   /api/audit/sth:
     get:
-      summary: Latest Signed Tree Head (M6).
+      summary: Latest Signed Tree Head.
       operationId: getSTH
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: STH + signature.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedSTH" }
   /api/audit/proof/inclusion:
     get:
-      summary: Inclusion proof for a single leaf at a given tree size (M6).
+      summary: Inclusion proof for a given leaf hash at the requested tree size.
       operationId: getInclusionProof
       parameters:
-        - in: query
-          name: leaf_hash
-          required: true
-          schema: { type: string, description: base64 SHA-256 }
-        - in: query
-          name: tree_size
-          required: true
-          schema: { type: integer, minimum: 1 }
+        - { in: query, name: leaf_hash, required: true, schema: { type: string }, description: "base64url SHA-256." }
+        - { in: query, name: tree_size, required: true, schema: { type: integer, minimum: 1 } }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Proof.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InclusionProof" }
+        "404":
+          description: Leaf not in the tree.
   /api/audit/proof/consistency:
     get:
-      summary: Consistency proof between two tree sizes (M6).
+      summary: Consistency proof between two tree sizes (m < n).
       operationId: getConsistencyProof
       parameters:
-        - in: query
-          name: from
-          required: true
-          schema: { type: integer, minimum: 1 }
-        - in: query
-          name: to
-          required: true
-          schema: { type: integer, minimum: 1 }
+        - { in: query, name: from, required: true, schema: { type: integer, minimum: 1 } }
+        - { in: query, name: to,   required: true, schema: { type: integer, minimum: 1 } }
       responses:
-        "501":
-          $ref: "#/components/responses/NotYetImplemented"
+        "200":
+          description: Proof.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConsistencyProof" }
 
 components:
   securitySchemes:
     bearer:
       type: http
       scheme: bearer
-      description: Session token minted by /api/auth/login.
-  responses:
-    NotYetImplemented:
-      description: Endpoint reserved for a future milestone.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorBody"
+      description: 24h session token from /api/auth/login.
   schemas:
+    # -------- common --------
     Health:
       type: object
       required: [status, env, timestamp]
@@ -260,8 +383,17 @@ components:
       properties:
         code: { type: string }
         message: { type: string }
+    AuditEntrySummary:
+      description: |
+        Returned alongside every state-changing write so the client can fetch
+        an inclusion proof and verify the server actually appended the leaf.
+      type: object
+      required: [leaf_index, entry]
+      properties:
+        leaf_index: { type: integer, minimum: 0 }
+        entry: { type: string, description: "base64url canonical-JSON entry bytes." }
 
-    # Binary fields throughout these schemas are base64url-std without padding.
+    # -------- M3 auth --------
     SaltRequest:
       type: object
       required: [username]
@@ -275,28 +407,23 @@ components:
     RegisterRequest:
       type: object
       required:
-        - username
-        - auth_key
-        - wrapped_mk
-        - wrapped_signing_key
-        - wrapped_enc_key
-        - public_signing_key
-        - public_enc_key
-        - pubkey_binding_signature
+        [username, auth_key, wrapped_mk, wrapped_signing_key, wrapped_enc_key,
+         public_signing_key, public_enc_key, pubkey_binding_signature]
       properties:
         username: { type: string }
-        auth_key: { type: string, description: "32 bytes, base64url. AK = Argon2id(password, salt)[:32]." }
+        auth_key: { type: string, description: "32 bytes. AK = Argon2id(password, salt)[:32]." }
         wrapped_mk: { type: string, description: "AEAD(KEK, MK) with nonce prefix." }
-        wrapped_signing_key: { type: string, description: "AEAD(MK, sk_sig)." }
-        wrapped_enc_key: { type: string, description: "AEAD(MK, sk_enc)." }
-        public_signing_key: { type: string, description: "32 bytes, Ed25519 pk_sig." }
-        public_enc_key: { type: string, description: "32 bytes, X25519 pk_enc." }
-        pubkey_binding_signature: { type: string, description: "64 bytes, Ed25519 sig over canonical(pk_sig||pk_enc)." }
+        wrapped_signing_key: { type: string, description: "AEAD(MK, sk_sig) with nonce prefix." }
+        wrapped_enc_key: { type: string, description: "AEAD(MK, sk_enc) with nonce prefix." }
+        public_signing_key: { type: string, description: "32 bytes Ed25519 pk_sig." }
+        public_enc_key: { type: string, description: "32 bytes X25519 pk_enc." }
+        pubkey_binding_signature: { type: string, description: "Ed25519 sig over pk_sig||pk_enc under sk_sig." }
     RegisterResponse:
       type: object
       required: [user_id]
       properties:
         user_id: { type: string }
+        audit: { $ref: "#/components/schemas/AuditEntrySummary" }
     LoginRequest:
       type: object
       required: [username, auth_key]
@@ -321,3 +448,134 @@ components:
         username: { type: string }
         public_signing_key: { type: string }
         public_enc_key: { type: string }
+    PublicProfile:
+      type: object
+      required: [user_id, username, public_signing_key, public_enc_key, pubkey_binding_signature]
+      properties:
+        user_id: { type: string }
+        username: { type: string }
+        public_signing_key: { type: string }
+        public_enc_key: { type: string }
+        pubkey_binding_signature: { type: string }
+
+    # -------- M8 auth rotation --------
+    ChangePasswordRequest:
+      type: object
+      required: [old_auth_key, new_auth_key, new_wrapped_mk]
+      properties:
+        old_auth_key: { type: string }
+        new_auth_key: { type: string }
+        new_wrapped_mk: { type: string }
+    ChangePasswordResponse:
+      type: object
+      properties:
+        audit: { $ref: "#/components/schemas/AuditEntrySummary" }
+    RotateKeysRequest:
+      type: object
+      required:
+        [new_public_signing_key, new_public_enc_key, new_wrapped_signing_key,
+         new_wrapped_enc_key, new_pubkey_binding_signature, transition_signature,
+         owned_file_updates, share_recipient_updates]
+      properties:
+        new_public_signing_key: { type: string }
+        new_public_enc_key: { type: string }
+        new_wrapped_signing_key: { type: string }
+        new_wrapped_enc_key: { type: string }
+        new_pubkey_binding_signature:
+          type: string
+          description: "Ed25519 sig over (new_pk_sig||new_pk_enc) under NEW sk_sig."
+        transition_signature:
+          type: string
+          description: "Ed25519 sig over (new_pk_sig||new_pk_enc) under CURRENT sk_sig. Proves the legitimate key holder authorized the rotation."
+        owned_file_updates:
+          type: array
+          items: { $ref: "#/components/schemas/OwnedFileRotation" }
+        share_recipient_updates:
+          type: array
+          items: { $ref: "#/components/schemas/ShareRecipientRotation" }
+    OwnedFileRotation:
+      type: object
+      required: [file_id, new_envelope, new_signature, new_wrapped_fk_for_owner]
+      properties:
+        file_id: { type: string, pattern: "^[0-9a-f]{64}$" }
+        new_envelope: { type: string, description: "base64url canonical-JSON upload envelope with new wrapped_fk_for_owner." }
+        new_signature: { type: string, description: "Ed25519 sig over new_envelope under NEW sk_sig." }
+        new_wrapped_fk_for_owner: { type: string }
+    ShareRecipientRotation:
+      type: object
+      required: [file_id, new_wrapped_fk_for_recipient]
+      properties:
+        file_id: { type: string, pattern: "^[0-9a-f]{64}$" }
+        new_wrapped_fk_for_recipient: { type: string }
+    RotateKeysResponse:
+      type: object
+      properties:
+        audit: { $ref: "#/components/schemas/AuditEntrySummary" }
+
+    # -------- M4 vault --------
+    UploadResponse:
+      type: object
+      required: [file_id]
+      properties:
+        file_id: { type: string }
+        audit: { $ref: "#/components/schemas/AuditEntrySummary" }
+    FileListItem:
+      type: object
+      required: [id, kind, envelope, signature, encrypted_metadata, wrapped_fk, ciphertext_hash, ciphertext_size, created_at]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [owned, shared] }
+        shared_by: { $ref: "#/components/schemas/PublicProfile" }
+        envelope: { type: string, description: "base64url canonical-JSON; upload envelope when owned, share envelope when shared." }
+        signature: { type: string }
+        encrypted_metadata: { type: string }
+        wrapped_fk: { type: string, description: "Wrapped to the requester's pk_enc (owner's for owned, recipient's for shared)." }
+        ciphertext_hash: { type: string }
+        ciphertext_size: { type: integer }
+        created_at: { type: string, format: date-time }
+    FileListResponse:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/FileListItem" }
+
+    # -------- M5 share response --------
+    ShareResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok] }
+        audit: { $ref: "#/components/schemas/AuditEntrySummary" }
+
+    # -------- M6/M7 audit --------
+    AuditPubkey:
+      type: object
+      required: [public_key]
+      properties:
+        public_key: { type: string, description: "32 bytes base64url Ed25519." }
+    SignedSTH:
+      type: object
+      required: [sth, signature]
+      properties:
+        sth: { type: string, description: "base64url canonical-JSON of {tree_size, root_hash, timestamp, v}." }
+        signature: { type: string, description: "Ed25519 sig over the sth bytes under the audit pubkey." }
+    InclusionProof:
+      type: object
+      required: [leaf_index, tree_size, path]
+      properties:
+        leaf_index: { type: integer, minimum: 0 }
+        tree_size: { type: integer, minimum: 1 }
+        path:
+          type: array
+          items: { type: string, description: "base64url 32-byte sibling hash, leaf-up." }
+    ConsistencyProof:
+      type: object
+      required: [from, to, path]
+      properties:
+        from: { type: integer, minimum: 1 }
+        to: { type: integer, minimum: 1 }
+        path:
+          type: array
+          items: { type: string }

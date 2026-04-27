@@ -1,6 +1,6 @@
 # ADR 0001 — Go for the backend (stdlib-only HTTP)
 
-**Status:** Accepted.
+**Status:** Accepted. The OPAQUE-as-a-Go-strength bullet below was superseded at M3 — see [ADR-0002](0002-opaque-for-auth.md) for the pivot to Argon2id-derived AK + KEK after a cross-library client/server interop failure. The remaining rationale (compile/test speed, stdlib crypto, single static binary, hand-rolled Merkle tree) is unchanged and is what kept us on Go after the auth scheme changed.
 **Date:** 2026-04-22.
 
 ## Context
