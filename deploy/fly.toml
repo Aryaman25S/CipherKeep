@@ -1,0 +1,51 @@
+# Fly.io application config. To deploy:
+#   fly launch --no-deploy --copy-config           # creates the app
+#   fly secrets set \
+#     CIPHERKEEP_AUTH_KEY=$(openssl rand -hex 32) \
+#     CIPHERKEEP_AUDIT_KEY=$(openssl rand -hex 32) \
+#     CIPHERKEEP_DATABASE_URL=postgres://... \
+#     CIPHERKEEP_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com \
+#     CIPHERKEEP_S3_ACCESS_KEY=... \
+#     CIPHERKEEP_S3_SECRET_KEY=...
+#   fly volumes create cipherkeep_var --size 1 --region iad
+#   fly deploy
+
+app = "cipherkeep"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  CIPHERKEEP_ENV = "prod"
+  CIPHERKEEP_ADDR = ":8080"
+  CIPHERKEEP_S3_BUCKET = "cipherkeep-blobs"
+  # Auth-key and audit-key seed paths fall back to the persistent volume
+  # if AUTH_KEY / AUDIT_KEY env are unset. In prod we set the env, but the
+  # volume keeps a copy as belt-and-suspenders.
+  CIPHERKEEP_AUTH_KEY_PATH = "/app/var/auth-key.hex"
+  CIPHERKEEP_AUDIT_KEY_PATH = "/app/var/audit-key.hex"
+  CIPHERKEEP_BLOB_PATH = "/app/var/blobs"
+
+[[mounts]]
+  source = "cipherkeep_var"
+  destination = "/app/var"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 512
