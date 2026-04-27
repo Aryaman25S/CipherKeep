@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
+import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
 
 // The lab module's top-level navigation. Each demo lives at its own
 // hash route (#/lab/<id>) so links are shareable. The lab is public —
@@ -26,10 +27,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "nonce-reuse",
     title: "Nonce reuse on stream ciphers",
-    status: "coming-soon",
+    status: "available",
     blurb:
-      "What happens when two messages share an XChaCha20/AES-GCM nonce. " +
+      "What happens when two messages share a ChaCha20 / AES-CTR nonce. " +
       "Spoiler: the XOR of the plaintexts falls out for free.",
+    Component: NonceReuseDemo,
   },
   {
     id: "ctr-bitflip",
