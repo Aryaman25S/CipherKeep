@@ -1,9 +1,11 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { CtrBitflipDemo } from "./ctr-bitflip/CtrBitflipDemo";
+import { DhMitmDemo } from "./dh-mitm/DhMitmDemo";
 import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
 import { LengthExtensionDemo } from "./length-extension/LengthExtensionDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
+import { PaddingOracleDemo } from "./padding-oracle/PaddingOracleDemo";
 import { TextbookRsaDemo } from "./textbook-rsa/TextbookRsaDemo";
 import { TimingAttackDemo } from "./timing-attack/TimingAttackDemo";
 import { WeakPrgDemo } from "./weak-prg/WeakPrgDemo";
@@ -51,10 +53,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "padding-oracle",
     title: "MAC-then-encrypt padding oracle",
-    status: "coming-soon",
+    status: "available",
     blurb:
-      "A simulated Vaudenay-style oracle that reveals plaintext one byte " +
-      "at a time. Why encrypt-then-MAC is the only defensible order.",
+      "A Vaudenay-style oracle that reveals plaintext one byte at a time. " +
+      "Why encrypt-then-MAC (or AEAD) is the only defensible order.",
+    Component: PaddingOracleDemo,
   },
   {
     id: "textbook-rsa",
@@ -84,10 +87,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "dh-mitm",
     title: "Unauthenticated DH ⇒ MitM",
-    status: "coming-soon",
+    status: "available",
     blurb:
-      "Two users do X25519 in the browser; an attacker sits in the middle. " +
-      "Add a signature → attack fails.",
+      "Two users do X25519 in the browser; an attacker sits in the middle " +
+      "and reads + relays. Add an Ed25519 signature on the DH share → attack fails.",
+    Component: DhMitmDemo,
   },
   {
     id: "weak-prg",
