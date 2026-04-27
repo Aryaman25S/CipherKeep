@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
+import { CtrBitflipDemo } from "./ctr-bitflip/CtrBitflipDemo";
 import { EcbLeakDemo } from "./ecb-leak/EcbLeakDemo";
 import { MerkleTamperDemo } from "./merkle-tamper/MerkleTamperDemo";
 import { NonceReuseDemo } from "./nonce-reuse/NonceReuseDemo";
@@ -37,10 +38,11 @@ const DEMOS: DemoEntry[] = [
   {
     id: "ctr-bitflip",
     title: "CTR bit-flipping (no MAC)",
-    status: "coming-soon",
+    status: "available",
     blurb:
-      "Without authentication, an attacker can flip bits in your ciphertext " +
-      "and predict exactly which plaintext bits change.",
+      "Without authentication, an attacker who sees a CTR ciphertext can " +
+      "rewrite the plaintext to whatever they want — same length, no key.",
+    Component: CtrBitflipDemo,
   },
   {
     id: "padding-oracle",
