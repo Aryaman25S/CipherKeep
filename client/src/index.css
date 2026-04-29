@@ -89,7 +89,7 @@
   }
 
   .label-eyebrow {
-    @apply text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500;
+    @apply text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400/80;
   }
 
   .hash {

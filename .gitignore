@@ -54,3 +54,9 @@ server-signing.pub
 
 # Secrets
 secrets/
+
+# Local docs / slide-prep / demo artifacts. The architectural docs that
+# were committed before this rule (threat-model.md, crypto-spec.md, the
+# ADRs, etc.) remain tracked because gitignore does not retroactively
+# untrack files; only NEW files in docs/ are ignored from here on.
+docs/

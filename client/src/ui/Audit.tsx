@@ -107,7 +107,7 @@ export function AuditPage() {
       <SectionHeader
         eyebrow="cryptographic transparency"
         title="Audit log"
-        description="Every state-changing action lands as a leaf in an RFC-6962 Merkle tree, signed by the server's audit key. Click any entry to verify its inclusion proof in your browser — the same algorithm a third-party auditor would run."
+        description="Every state-changing action is a signed leaf in an RFC-6962 Merkle tree. Verifiable here, in the cipherkeep-audit CLI, or anywhere a third party runs the same algorithm."
         right={
           <button
             onClick={() => void refresh()}
@@ -179,6 +179,17 @@ export function AuditPage() {
         </div>
       )}
 
+      {/* Feed hint */}
+      {rows && filtered.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-proof-500/20 bg-proof-500/5 px-3 py-2 text-[12px] text-proof-200/90">
+          <StatusDot tone="proof" />
+          <span>
+            Click any entry to expand it and verify its inclusion proof in
+            your browser — the same algorithm a third-party auditor would run.
+          </span>
+        </div>
+      )}
+
       {/* Feed */}
       <div className="space-y-2">
         {!rows && (
@@ -194,8 +205,13 @@ export function AuditPage() {
         {filtered
           .slice()
           .reverse()
-          .map((d) => (
-            <EntryRow key={d.row.leaf_index} entry={d} treeSize={treeSize} />
+          .map((d, idxInFiltered) => (
+            <EntryRow
+              key={d.row.leaf_index}
+              entry={d}
+              treeSize={treeSize}
+              autoVerifyOnce={idxInFiltered === 0 && filter === "all"}
+            />
           ))}
       </div>
     </div>
@@ -230,7 +246,9 @@ function StatCard({
         <div className="label-eyebrow">{eyebrow}</div>
         {icon && <div className="text-slate-600">{icon}</div>}
       </div>
-      <div className={`mt-1.5 ${mono ? "font-mono text-[15px]" : "text-[22px]"} font-semibold ${valueColor}`}>
+      <div
+        className={`mt-1.5 font-semibold ${mono ? "font-mono text-[15px]" : "text-[26px] tracking-tight"} ${valueColor}`}
+      >
         {value}
       </div>
       <div className="mt-1 text-[11px] text-slate-500">{subtitle}</div>
@@ -240,39 +258,90 @@ function StatCard({
 
 // ─── One entry row ────────────────────────────────────────────────────────
 
-function EntryRow({ entry, treeSize }: { entry: DecodedEntry; treeSize: number }) {
+// Sticky session-level flag so we only auto-demo the proof animation
+// the first time this user lands on /audit in a tab. Subsequent visits
+// are non-noisy.
+const AUTO_DEMO_KEY = "cipherkeep:audit-demo-shown";
+
+function EntryRow({
+  entry,
+  treeSize,
+  autoVerifyOnce,
+}: {
+  entry: DecodedEntry;
+  treeSize: number;
+  autoVerifyOnce: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [autoVerify, setAutoVerify] = useState(false);
   const meta = TYPE_META[entry.type] ?? { label: entry.type, color: "slate" as const };
+
+  // First-visit demo: expand + auto-trigger verification on the newest
+  // entry, ONCE per session. Surfacing the proof animation without
+  // requiring discovery is the whole pedagogy point.
+  useEffect(() => {
+    if (!autoVerifyOnce) return;
+    if (sessionStorage.getItem(AUTO_DEMO_KEY)) return;
+    sessionStorage.setItem(AUTO_DEMO_KEY, "1");
+    setExpanded(true);
+    setAutoVerify(true);
+  }, [autoVerifyOnce]);
+
+  function expandAndVerify() {
+    setExpanded(true);
+    setAutoVerify(true);
+  }
 
   return (
     <Card className="overflow-hidden transition-colors duration-150 hover:border-slate-700/80">
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left"
-      >
+      <div className="flex items-center gap-3 px-4 py-3">
         <Identicon id={entry.actor} size={28} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <TypeBadge type={entry.type} label={meta.label} color={meta.color} />
-            <span className="truncate text-sm text-slate-300">
-              {summarize(entry)}
-            </span>
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <TypeBadge type={entry.type} label={meta.label} color={meta.color} />
+              <span className="truncate text-sm text-slate-300">
+                {summarize(entry)}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
+              <span className="font-mono">#{entry.row.leaf_index}</span>
+              <span>·</span>
+              <RelativeTime iso={entry.row.created_at} />
+              <span className="hidden sm:inline">·</span>
+              <span className="hidden font-mono sm:inline">
+                leaf {truncateHash(entry.row.leaf_hash, 12)}
+              </span>
+            </div>
           </div>
-          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
-            <span className="font-mono">#{entry.row.leaf_index}</span>
-            <span>·</span>
-            <RelativeTime iso={entry.row.created_at} />
-            <span>·</span>
-            <span className="hidden font-mono sm:inline">leaf {truncateHash(entry.row.leaf_hash, 12)}</span>
-          </div>
-        </div>
-        <ChevronIcon
-          className={`size-4 shrink-0 text-slate-500 transition-transform duration-200 ${expanded ? "rotate-90" : ""}`}
-        />
-      </button>
+        </button>
+        <button
+          onClick={expandAndVerify}
+          className="hidden shrink-0 items-center gap-1.5 rounded-md border border-proof-500/30 bg-proof-500/10 px-2.5 py-1 text-xs font-medium text-proof-200 transition-colors duration-150 hover:bg-proof-500/20 sm:inline-flex"
+        >
+          <CheckIcon className="size-3" /> Verify
+        </button>
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          aria-label={expanded ? "collapse" : "expand"}
+          className="grid size-7 shrink-0 place-items-center rounded text-slate-500 hover:bg-slate-800/60 hover:text-slate-200"
+        >
+          <ChevronIcon
+            className={`size-4 transition-transform duration-200 ${expanded ? "rotate-90" : ""}`}
+          />
+        </button>
+      </div>
       {expanded && (
         <div className="animate-slide-up border-t border-slate-800/70 bg-slate-950/30 p-4">
-          <ProofPanel entry={entry} treeSize={treeSize} />
+          <ProofPanel
+            entry={entry}
+            treeSize={treeSize}
+            autoVerify={autoVerify}
+            onAutoVerified={() => setAutoVerify(false)}
+          />
         </div>
       )}
     </Card>
@@ -318,7 +387,17 @@ interface ProofStep {
   detail: string;
 }
 
-function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number }) {
+function ProofPanel({
+  entry,
+  treeSize,
+  autoVerify,
+  onAutoVerified,
+}: {
+  entry: DecodedEntry;
+  treeSize: number;
+  autoVerify?: boolean;
+  onAutoVerified?: () => void;
+}) {
   const [phase, setPhase] = useState<ProofPhase>({ kind: "idle" });
   const cancelRef = useRef(false);
 
@@ -327,6 +406,13 @@ function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number
       cancelRef.current = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!autoVerify || phase.kind !== "idle") return;
+    onAutoVerified?.();
+    void verify();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoVerify]);
 
   async function verify() {
     cancelRef.current = false;
@@ -380,11 +466,13 @@ function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number
           : `recomputed ${truncateHash(bytesToHex(r), 12)} ≠ STH ${truncateHash(bytesToHex(sth.rootHash), 12)}`,
       });
 
-      // Animate step-by-step.
+      // Animate step-by-step. The last step (final root match) gets an
+      // extra pause so the user has a beat to register the punchline.
       for (let i = 0; i < steps.length; i++) {
         if (cancelRef.current) return;
         setPhase({ kind: "running", steps, current: i });
-        await sleep(280 + Math.min(i, 4) * 60);
+        const isLast = i === steps.length - 1;
+        await sleep(isLast ? 1100 : 700);
       }
       if (cancelRef.current) return;
       setPhase({ kind: "done", steps, ok: matches });
@@ -399,9 +487,9 @@ function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number
   void treeSize;
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
       {/* Left: pretty-printed entry JSON */}
-      <div>
+      <div className="min-w-0">
         <div className="label-eyebrow mb-1.5">Canonical-JSON entry</div>
         <pre className="max-h-72 overflow-auto rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
 {JSON.stringify(entry.json, null, 2)}
@@ -418,7 +506,7 @@ function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number
       </div>
 
       {/* Right: verifier */}
-      <div>
+      <div className="min-w-0">
         <div className="label-eyebrow mb-1.5">Inclusion proof</div>
         <div className="space-y-2">
           {phase.kind === "idle" && (
@@ -436,21 +524,24 @@ function ProofPanel({ entry, treeSize }: { entry: DecodedEntry; treeSize: number
             <>
               <ProofSteps steps={phase.steps} currentIndex={phase.steps.length} doneOk={phase.ok} />
               <div
-                className={`mt-2 rounded-md border p-2.5 text-xs ${
+                className={`mt-2 rounded-md border p-2.5 text-xs leading-relaxed ${
                   phase.ok
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
                     : "border-rose-500/40 bg-rose-500/10 text-rose-200"
                 }`}
               >
-                {phase.ok ? (
-                  <span className="flex items-center gap-1.5">
-                    <CheckIcon className="size-3.5" /> Inclusion proof verifies. The server has not lied about this entry.
+                <span className="flex items-start gap-1.5">
+                  {phase.ok ? (
+                    <CheckIcon className="mt-[2px] size-3.5 shrink-0" />
+                  ) : (
+                    <XIcon className="mt-[2px] size-3.5 shrink-0" />
+                  )}
+                  <span className="min-w-0">
+                    {phase.ok
+                      ? "Inclusion proof verifies. The server has not lied about this entry."
+                      : "Proof does not reconstruct the signed root."}
                   </span>
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <XIcon className="size-3.5" /> Proof does not reconstruct the signed root.
-                  </span>
-                )}
+                </span>
               </div>
               <button onClick={() => void verify()} className="btn-secondary mt-2 w-full text-xs">
                 run again
@@ -485,7 +576,7 @@ function ProofSteps({
   doneOk?: boolean;
 }) {
   return (
-    <ol className="space-y-1">
+    <ol className="space-y-1.5">
       {steps.map((s, i) => {
         const status =
           i < currentIndex
@@ -502,8 +593,8 @@ function ProofSteps({
               ? "proof-step-active animate-pulse-soft"
               : "proof-step-pending";
         return (
-          <li key={i} className={`proof-step ${cls}`}>
-            <span className="grid size-4 place-items-center text-[10px]">
+          <li key={i} className={`proof-step items-start ${cls}`}>
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center text-[10px]">
               {failed ? (
                 <XIcon className="size-3" />
               ) : status === "done" ? (
@@ -514,9 +605,11 @@ function ProofSteps({
                 <StatusDot tone="muted" />
               )}
             </span>
-            <span className="flex-1 text-[11px]">
-              <span className="font-medium">{s.label}</span>
-              <span className="ml-2 font-mono text-[10px] text-slate-500">{s.detail}</span>
+            <span className="min-w-0 flex-1 text-[11px]">
+              <span className="block font-medium leading-snug">{s.label}</span>
+              <span className="mt-0.5 block break-all font-mono text-[10px] leading-snug text-slate-500">
+                {s.detail}
+              </span>
             </span>
           </li>
         );

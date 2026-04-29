@@ -114,7 +114,7 @@ export function Vault({ session }: { session: Session }) {
       <SectionHeader
         eyebrow="end-to-end encrypted"
         title="Your vault"
-        description="Files are encrypted in your browser with a fresh per-file key. The key is wrapped to your X25519 public key; the server never sees plaintext."
+        description="Files encrypted in your browser, keys wrapped to your X25519 pubkey. The server stores opaque ciphertext."
         right={
           <div className="flex items-center gap-2">
             <RotateKeysControl session={session} />
@@ -182,9 +182,11 @@ export function Vault({ session }: { session: Session }) {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <Card className="p-3">
+    <Card className="p-3.5">
       <div className="label-eyebrow">{label}</div>
-      <div className="mt-1 text-lg font-semibold text-slate-100">{value}</div>
+      <div className="mt-1 text-[22px] font-semibold tracking-tight text-slate-100">
+        {value}
+      </div>
     </Card>
   );
 }

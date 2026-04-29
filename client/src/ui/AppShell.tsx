@@ -144,12 +144,8 @@ function Sidebar({ route }: { route: Route }) {
 
 function TopBar({ session, status }: { session: Session | null; status: Status }) {
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-800/60 bg-slate-950/30 px-4 backdrop-blur-sm">
-      <div className="flex items-center gap-3">
-        <Logo />
-        <span className="hidden text-slate-700 sm:inline">/</span>
-        <Breadcrumb />
-      </div>
+    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-800/60 bg-slate-950/30 px-5 backdrop-blur-sm">
+      <Breadcrumb />
       <div className="flex items-center gap-2">
         <TamperPill status={status} />
         {session && <UserMenu session={session} />}
@@ -166,7 +162,7 @@ function Breadcrumb() {
     lab: "Lab",
     auth: "Sign in",
   }[route.kind];
-  return <span className="text-sm text-slate-300">{label}</span>;
+  return <span className="text-[13px] font-medium text-slate-200">{label}</span>;
 }
 
 function TamperPill({ status }: { status: Status }) {
